@@ -36,7 +36,7 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                 let views = collection
                     .compiled_views
                     .iter()
-                    .map(|view| json!({"type":view.kind,"columns":view.columns}))
+                    .map(|view| json!({"type":view.kind,"columns":view.columns.iter().map(format::ViewColumn::argument).collect::<Vec<_>>()}))
                     .collect::<Vec<_>>();
                 let sort = collection
                     .sort
@@ -194,25 +194,33 @@ fn qualify(plugin: &str, key: &str) -> String {
 }
 
 fn kind_json(plugin: &str, qualified: &str, kind: &format::Kind) -> Value {
-    let mut page = kind
+    let page = kind
         .compiled_page
         .iter()
         .map(|entry| match entry {
             PageEntry::Body => json!({"kind":"body"}),
             PageEntry::Properties => json!({"kind":"properties"}),
-            PageEntry::Records(None) => json!({"kind":"records"}),
-            PageEntry::Records(Some(fields)) => json!({"kind":"records","recordFields":fields}),
+            PageEntry::Records(section) => json!({"kind":"records","recordFields":section.fields}),
+            PageEntry::Image => json!({"kind":"image"}),
+            PageEntry::Preview => json!({"kind":"preview"}),
+            PageEntry::Web(name) => json!({"kind":"web","name":name}),
             PageEntry::Field(name) => json!({"kind":"field","name":name}),
         })
         .collect::<Vec<_>>();
-    if page.is_empty() && !kind.hidden {
-        page.extend(
-            kind.fields
-                .keys()
-                .map(|name| json!({"kind":"field","name":name})),
-        );
-        page.push(json!({"kind":"body"}));
-    }
+    let row = kind
+        .row
+        .iter()
+        .map(|entry| {
+            let role = match entry.role {
+                format::RowRole::Title => "title",
+                format::RowRole::Subtitle => "subtitle",
+                format::RowRole::Leading => "leading",
+                format::RowRole::Time => "time",
+                format::RowRole::Badge | format::RowRole::Extra => return entry.field.clone(),
+            };
+            format!("{role} {}", entry.field)
+        })
+        .collect::<Vec<_>>();
     let operations = kind
         .operations
         .values()
@@ -226,7 +234,7 @@ fn kind_json(plugin: &str, qualified: &str, kind: &format::Kind) -> Value {
         "id":kind.id,"qualified":qualified,"plugin":plugin,"name":kind.name,"folder":kind.folder,
         "editable":if kind.editable == format::Editability::Outside {"outside"} else {"operations"},
         "fields":fields_json(&kind.fields),"records":fields_json(&kind.records),"state":fields_json(&kind.state),
-        "row":kind.row,"page":page,"progress":kind.progress,"search":kind.search,"together":kind.together,"operations":operations
+        "row":row,"page":page,"progress":kind.progress,"search":kind.search,"together":kind.together,"operations":operations
     })
 }
 
@@ -241,7 +249,7 @@ fn fields_json(fields: &BTreeMap<String, Field>) -> Map<String, Value> {
             "badge":field.is_badge(),
         });
         if let Some(FieldType::Choice(choices)) = &field.field_type {
-            view["choices"] = json!(choices);
+            view["choices"] = json!(choices.iter().map(|choice| &choice.value).collect::<Vec<_>>());
         }
         if let Some(FieldType::List(item)) = &field.field_type {
             view["itemType"] = json!(field_type(item));
@@ -267,7 +275,14 @@ fn field_type(field: &FieldType) -> String {
         Time => "time".into(),
         When => "when".into(),
         Duration => "duration".into(),
-        Choice(choices) => format!("choice({})", choices.join(", ")),
+        Choice(choices) => format!(
+            "choice({})",
+            choices
+                .iter()
+                .map(|choice| choice.value.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Url => "url".into(),
         Link(target) => format!("link({target})"),
         Person => "person".into(),

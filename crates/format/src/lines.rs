@@ -558,7 +558,10 @@ mod appendix {
         let field = crate::field::test_declaration("choice(did not happen)", Site::START).unwrap();
         assert_eq!(
             field.field_type,
-            Some(crate::FieldType::Choice(vec!["did not happen".into()]))
+            Some(crate::FieldType::Choice(vec![crate::Choice {
+                value: "did not happen".into(),
+                label: "did not happen".into(),
+            }]))
         );
         let title = Fields::from([
             ("status".into(), Value::Text("did not happen".into())),
