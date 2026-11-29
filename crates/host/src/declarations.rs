@@ -1,6 +1,7 @@
 //! Adapter from verified bundle bytes and JSON values to the pure format engine.
 mod admission;
 pub(crate) mod browser;
+pub(crate) mod extensions;
 pub(crate) mod refusals;
 
 use calternal_format as format;

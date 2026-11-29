@@ -18,7 +18,11 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
             .filter_map(|(key, kind)| {
                 let qualified = qualify(id, key);
                 space.permits(actor, &qualified, false).ok()?;
-                Some((key.clone(), kind_json(id, &qualified, kind)))
+                let mut view = kind_json(id, &qualified, kind);
+                for binding in space.extensions(actor, &qualified, kind) {
+                    extend_kind(&mut view, binding);
+                }
+                Some((key.clone(), view))
             })
             .collect();
         let collections: Map<_, _> = plugin
@@ -175,8 +179,15 @@ fn visible_fill<'a>(
     if actor.via.is_some() && crate::identity(actor).0 != provider {
         return None;
     }
-    let (owner, key) = fill.slot.as_ref()?;
-    space.plugins.get(owner)?.manifest.slots.get(key)?;
+    if let Some((owner, key)) = &fill.slot {
+        space.plugins.get(owner)?.manifest.slots.get(key)?;
+    } else {
+        let target = super::extensions::kind_place(fill)?;
+        space.permits(actor, target, false).ok()?;
+        if space.kind(target).ok()?.hidden {
+            return None;
+        }
+    }
     Some(match &fill.binding {
         FillBinding::Operation(target) => ("operation", target),
         FillBinding::Frame(target) => ("frame", target),
@@ -259,6 +270,54 @@ fn fields_json(fields: &BTreeMap<String, Field>) -> Map<String, Value> {
         }
         (name.clone(), view)
     }).collect()
+}
+
+fn extend_kind(view: &mut Value, binding: super::extensions::Binding<'_>) {
+    let extension = binding.extension;
+    let id = |name: &str| {
+        if extension.fields.contains_key(name) {
+            binding.name(name)
+        } else {
+            name.to_owned()
+        }
+    };
+    let icon = binding.manifest.icon.as_deref();
+    for (name, mut field) in fields_json(&extension.fields) {
+        let qualified = binding.name(&name);
+        field["name"] = json!(qualified);
+        field["plugin"] = json!(binding.manifest.id);
+        view["fields"][qualified] = field;
+    }
+    for (name, op) in &extension.operations {
+        let qualified = binding.name(name);
+        let mut operation = operation_json(op);
+        operation["name"] = json!(qualified);
+        operation["plugin"] = json!(binding.manifest.id);
+        operation["icon"] = json!(icon);
+        if let Some(assignments) = operation["assignments"].as_array_mut() {
+            for assignment in assignments {
+                let name = assignment["target"].as_str().expect("added field name");
+                assignment["target"] = json!(binding.name(name));
+            }
+        }
+        if let Some(target) = operation["target"].as_str() {
+            operation["target"] = json!(binding.name(target));
+        }
+        view["operations"][qualified] = operation;
+    }
+    view["row"]
+        .as_array_mut()
+        .expect("kind row")
+        .extend(extension.row.iter().map(|name| json!(id(name))));
+    let page = view["page"].as_array_mut().expect("kind page");
+    for section in &extension.page {
+        for name in &section.fields {
+            page.push(
+                json!({"kind":"field","name":id(name),"heading":section.heading,
+                "plugin":binding.manifest.id,"icon":icon}),
+            );
+        }
+    }
 }
 
 fn field_type(field: &FieldType) -> String {

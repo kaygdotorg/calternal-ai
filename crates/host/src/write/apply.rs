@@ -15,7 +15,16 @@ pub(super) fn apply(
         Change::Update {
             fields, body, base, ..
         } => {
-            operation(kind, actor, "change", Some(&fields))?;
+            extensions::write_fields(space, actor, kind, &fields, base.is_some())?;
+            let owned: Fields = fields
+                .iter()
+                .filter(|(key, _)| !key.contains('.'))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let calls_owner = fields.is_empty() || !owned.is_empty() || body.is_some();
+            if calls_owner {
+                operation(kind, actor, "change", Some(&owned))?;
+            }
             if body.is_some()
                 && actor.via.is_none()
                 && kind
@@ -27,7 +36,16 @@ pub(super) fn apply(
                     "The built-in operation cannot change the body.",
                 ));
             }
-            declared::update(space, kind, item, fields, body.as_deref(), base)?;
+            declared::update(
+                space,
+                kind,
+                item,
+                fields,
+                owned,
+                body.as_deref(),
+                base,
+                calls_owner,
+            )?;
             Ok(("change", None))
         }
         Change::Perform {
@@ -36,7 +54,11 @@ pub(super) fn apply(
             base,
             ..
         } => {
-            declared::perform(space, kind, item, &operation, &fields, base)?;
+            if let Some((binding, name)) = space.extension_operation(actor, kind, &operation) {
+                declared::perform_extension(space, kind, item, binding, &name, &fields, base)?;
+            } else {
+                declared::perform(space, kind, item, &operation, &fields, base)?;
+            }
             Ok(("perform", None))
         }
         Change::Remove { .. } => {
@@ -148,5 +170,34 @@ fn replace_record(item: &mut Working, index: usize, bytes: &[u8]) {
     item.bytes.splice(start..end, bytes.iter().copied());
     for row in &mut item.records[index + 1..] {
         row.offset = row.offset - (end - start) as u64 + bytes.len() as u64;
+    }
+}
+
+pub(super) fn authorize_change(
+    space: &Space,
+    actor: &Actor,
+    qualified: &str,
+    change: &Change,
+) -> Result<()> {
+    let Err(denied) = space.permits(actor, qualified, true) else {
+        return Ok(());
+    };
+    space.permits(actor, qualified, false)?;
+    let kind = space.kind(qualified)?;
+    match change {
+        Change::Update {
+            fields,
+            body: None,
+            base,
+            ..
+        } if !fields.is_empty() && fields.keys().all(|key| key.contains('.')) => {
+            extensions::write_fields(space, actor, &kind, fields, base.is_some())
+        }
+        Change::Perform { operation, .. }
+            if space.extension_operation(actor, &kind, operation).is_some() =>
+        {
+            Ok(())
+        }
+        _ => Err(denied),
     }
 }

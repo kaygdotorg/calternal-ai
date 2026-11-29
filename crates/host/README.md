@@ -47,14 +47,27 @@ status in `s.declarations` and set it with
 The ledger keeps selections across restarts. Viewer state actions keep a
 separate install gate because the viewer state route sets keys directly.
 
+A kind extension adds namespaced fields, menu actions and presentation
+entries to an installed visible kind. Dotted extension fields stay on the
+item and are visible to the person and to their provider when authorized.
+A person can change added keys on outside-editable kinds. A worker needs
+read permission on the target and can write only its own added keys.
+Named coded contributions register as `owner.kind.operation` in their own
+worker and are called as `owner.kind.provider.operation`. An added open
+operation returns a query page and creates no items. Sidebar extensions and
+coded operations on dynamic selectors still require host support.
+
 A kind or collection query accepts optional `search` text. It matches
 declared stored and computed fields and the Markdown body when declared.
 Grouped collections return per-row group keys and group totals over all
 matched rows, before pagination. The catalogue supplies field types,
 collection views, operations and declared presentation metadata. Formula
-reads use the current UTC date. Resident spaces invalidate live projections
-on their first successful maintenance sweep after the UTC date changes.
-A busy space can defer invalidation until its next successful sweep.
+reads accept a civil clock such as
+`"clock":{"date":"2026-11-29","zone":"America/New_York"}`. The host
+checks that date in the named IANA zone. A person's latest accepted
+zone is saved. Each person with a live window has one timer for the next
+midnight in their saved zone. Live query refreshes reuse the subscription's
+zone. An unconfigured zone starts at UTC.
 
 ## Coded plugins on the personal-space host
 

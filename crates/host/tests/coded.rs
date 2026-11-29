@@ -900,3 +900,6 @@ async fn coded_worker_process_admission_is_shared_within_one_space() {
         .unwrap();
     assert_eq!(result, "ready");
 }
+
+#[path = "coded/extensions.rs"]
+mod extensions;
