@@ -114,7 +114,7 @@ pub(crate) fn recover(space: &mut Space, owner: AccountId) -> Result<()> {
                         | ErrorCode::Forbidden
                 ) =>
             {
-                // If the chat was deleted, externally changed or full, report
+                // If the target was deleted, externally changed or full, report
                 // the stopped run through its log and retain the notice error.
                 record_interruption(&space.db, id, &format!("{:?}", error.code))?;
             }
@@ -160,7 +160,7 @@ fn notice(space: &mut Space, owner: AccountId, id: Uuid, item: Uuid) -> Result<(
     Ok(())
 }
 
-/// Finish recovery atomically with the notice, or record an unavailable chat.
+/// Finish recovery atomically with the notice, or record an unavailable target.
 pub(crate) fn record_interruption(db: &Connection, id: Uuid, notice: &str) -> Result<()> {
     store_exit(
         db,

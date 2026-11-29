@@ -212,7 +212,7 @@ async fn lazy_reuse_space_isolation_idle_restart_and_crash() {
 }
 
 #[tokio::test]
-async fn change_replay_uses_host_owned_write_ordinals() {
+async fn change_replay_uses_named_effect_keys() {
     let space = SpaceId::new();
     let actor = AccountId::new();
     let item = Uuid::new_v4();
