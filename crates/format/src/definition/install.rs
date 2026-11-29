@@ -228,7 +228,7 @@ fn verify_bindings(
     paths: &BTreeSet<&str>,
     options: &InstallOptions<'_>,
 ) -> Result<(), Diagnostic> {
-    for slot in plugin.manifest.slots.values() {
+    for (id, slot) in &plugin.manifest.slots {
         let Some(target) = &slot.input_operation else {
             continue;
         };
@@ -240,6 +240,30 @@ fn verify_bindings(
                 ))
             })?;
         if let Some(bindings) = &slot.composer {
+            if let Some(picker) = &bindings.picker {
+                let valid = picker != id
+                    && plugin.manifest.slots.get(picker).is_some_and(|slot| {
+                        !slot.multiple && !slot.picked_by_space && slot.composer.is_none()
+                    });
+                if !valid {
+                    return Err(slot
+                        .input_site
+                        .error("Pick a separate single slot picked by the person"));
+                }
+                let picker_id = format!("{}:{picker}", plugin.manifest.id);
+                if std::iter::once(plugin)
+                    .chain(options.installed)
+                    .flat_map(|plugin| plugin.manifest.fills())
+                    .any(|fill| {
+                        fill.place == picker_id
+                            && !matches!(fill.binding, FillBinding::Operation(_))
+                    })
+                {
+                    return Err(slot
+                        .input_site
+                        .error("A composer picker accepts operation fillers only"));
+                }
+            }
             let text = operation
                 .inputs
                 .get(&bindings.text)

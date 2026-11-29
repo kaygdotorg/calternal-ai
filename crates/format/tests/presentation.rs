@@ -101,7 +101,11 @@ fn compiles_revision_10_metadata_at_install() {
     assert_eq!(collection.icon.as_deref(), Some("archive"));
     assert_eq!(collection.compiled_views[0].kind, "strip");
     assert_eq!(
-        collection.compiled_views[0].columns,
+        collection.compiled_views[0]
+            .columns
+            .iter()
+            .map(calternal_format::ViewColumn::argument)
+            .collect::<Vec<_>>(),
         ["if(score > 0, score, 0)", "total"]
     );
     let entries = &plugin.sidebars["primary"].entries;
@@ -293,5 +297,140 @@ fn a_composer_quote_cannot_bind_a_required_input() {
         "reply, picked",
         true,
         "optional record-link",
+    );
+}
+
+#[test]
+fn compiles_revision_11_presentation_and_navigation() {
+    use calternal_format::{FieldType, PageEntry, RowRole, Value, parse_profile_navigation};
+
+    let manifest = MANIFEST
+        .replace("quote reply, picked", "quote reply, pick harness, picked")
+        .replace(
+            "fills:",
+            "  harness: single, gives \"prompt\", picked by person\nfills:",
+        );
+    let kind = KIND
+        .replace("  score:", "  title: text, required\n  status: choice(todo as \"To do\"|done as \"Done | saved\")\n  score:")
+        .replace("records:\n", "row: title title, counted\npage: title, records(quote reply), records(count), body\nrecords:\n  reply: link(notes records)\n")
+        .replace("state:\n", "read position: state.read through\nstate:\n  read through: record anchor\n")
+        .replace("operations:\n", "operations:\n  add: []\n  finish: set status = \"done\", primary\n    label: \"Finish\"\n    icon: check\n");
+    let collection = COLLECTION.replace(
+        "strip: if(score > 0, score, 0), total",
+        "table: total as \"Amount\", title\n  board: status\n    move \"done\": finish",
+    );
+    let plugin = plugin(&manifest, &kind, &collection, SIDEBAR).unwrap();
+    let kind = &plugin.kinds["notes"];
+    assert_eq!(kind.read_position.as_deref(), Some("read through"));
+    assert_eq!(kind.row[0].role, RowRole::Title);
+    assert_eq!(kind.row[1].role, RowRole::Badge);
+    assert!(matches!(&kind.compiled_page[0], PageEntry::Field(name) if name == "title"));
+    assert!(
+        matches!(&kind.compiled_page[1], PageEntry::Records(section) if section.quote.as_deref() == Some("reply"))
+    );
+    assert!(
+        matches!(&kind.compiled_page[2], PageEntry::Records(section) if section.fields == ["count"])
+    );
+    assert_eq!(
+        kind.ordered_operations()
+            .map(|op| op.name.as_str())
+            .collect::<Vec<_>>(),
+        ["add", "finish", "send"]
+    );
+    assert_eq!(kind.operations["finish"].label.as_deref(), Some("Finish"));
+    assert_eq!(kind.operations["finish"].icon.as_deref(), Some("check"));
+    assert!(kind.operations["add"].explicit_fields);
+    let Some(FieldType::Choice(options)) = &kind.fields["status"].field_type else {
+        panic!("expected choice schema");
+    };
+    assert_eq!(
+        (&*options[1].value, &*options[1].label),
+        ("done", "Done | saved")
+    );
+    let slot = &plugin.manifest.slots["editor"];
+    assert_eq!(
+        slot.resolved_operation.as_deref(),
+        Some("example.notes.send")
+    );
+    assert_eq!(
+        slot.composer.as_ref().unwrap().picker.as_deref(),
+        Some("harness")
+    );
+    let views = &plugin.collections["saved"].compiled_views;
+    assert_eq!(views[0].id, "table-1");
+    assert_eq!(
+        (&*views[0].columns[0].id, &*views[0].columns[0].label),
+        ("c1", "Amount")
+    );
+    assert!(matches!(
+        views[0].columns[0].value_type,
+        Some(FieldType::Number(_))
+    ));
+    assert_eq!(views[1].moves[0].operation, "example.notes.finish");
+    assert_eq!(views[1].moves[0].key, Value::Text("done".into()));
+
+    let profile = "---\nspace profile: personal\nformat: 1\nstrip: example\nopen: example:sidebars/primary, example:collections/saved\n---\n";
+    let installed = [plugin];
+    let navigation = parse_profile_navigation(profile, &installed).unwrap();
+    assert_eq!(navigation.strip, ["example"]);
+    assert_eq!(
+        navigation.sidebar.as_deref(),
+        Some("example:sidebars/primary")
+    );
+    assert_eq!(
+        navigation.collection.as_deref(),
+        Some("example:collections/saved")
+    );
+    assert!(
+        parse_profile_navigation(
+            &profile.replace("collections/saved", "collections/missing"),
+            &installed
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn rejects_invalid_revision_11_bindings() {
+    let unknown_picker = MANIFEST.replace("quote reply", "quote reply, pick missing");
+    assert!(
+        plugin(&unknown_picker, KIND, COLLECTION, SIDEBAR)
+            .unwrap_err()
+            .message
+            .contains("single slot")
+    );
+    let wrong_role = KIND.replace("records:\n", "row: title score\nrecords:\n");
+    assert!(
+        plugin(MANIFEST, &wrong_role, COLLECTION, SIDEBAR)
+            .unwrap_err()
+            .message
+            .contains("row role")
+    );
+    let wrong_cursor = KIND.replace("state:\n", "read position: state.draft\nstate:\n");
+    assert!(
+        plugin(MANIFEST, &wrong_cursor, COLLECTION, SIDEBAR)
+            .unwrap_err()
+            .message
+            .contains("record anchor")
+    );
+    let wrong_quote = KIND.replace("records:\n", "page: records(quote count)\nrecords:\n");
+    assert!(
+        plugin(MANIFEST, &wrong_quote, COLLECTION, SIDEBAR)
+            .unwrap_err()
+            .message
+            .contains("record-link")
+    );
+    let kind = KIND
+        .replace("  score:", "  done: yes/no\n  score:")
+        .replace("operations:\n", "operations:\n  finish: set done = yes\n");
+    let invalid_lane = COLLECTION.replace(
+        "strip: if(score > 0, score, 0), total",
+        "board: done\n    move \"yes\": finish",
+    );
+    assert!(
+        plugin(MANIFEST, &kind, &invalid_lane, SIDEBAR)
+            .unwrap_err()
+            .message
+            .contains("lane schema")
     );
 }

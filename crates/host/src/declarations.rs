@@ -189,7 +189,7 @@ pub(crate) fn accepts(field: &FieldType, value: &Value) -> bool {
         FieldType::Anchor => value.as_str().is_some_and(crate::records::valid_anchor),
         FieldType::Choice(options) => value
             .as_str()
-            .is_some_and(|selected| options.iter().any(|option| option == selected)),
+            .is_some_and(|selected| options.iter().any(|option| option.value == selected)),
         FieldType::List(item) => value
             .as_array()
             .is_some_and(|items| items.iter().all(|value| accepts(item, value))),
