@@ -37,6 +37,16 @@ Send only values declared as `ask`, and include `base` when changing a
 field in a declared group. The host evaluates the operation condition
 against the current row and publishes the patch as one item version.
 
+An owner-approved local bundle can declare pure `refuses:` conditions on
+another installed plugin's operations. The host checks them after ordinary
+authorization and input checks and before publication or worker dispatch.
+A refusal names the declaring plugin and quotes its reason. An author can
+always remove their own work. The owner can read each rule's index and
+status in `s.declarations` and set it with
+`s.refusals.set` and `{"plugin":"<id>","index":0,"enabled":false}`.
+The ledger keeps selections across restarts. Viewer state actions keep a
+separate install gate because the viewer state route sets keys directly.
+
 A kind or collection query accepts optional `search` text. It matches
 declared stored and computed fields and the Markdown body when declared.
 Grouped collections return per-row group keys and group totals over all

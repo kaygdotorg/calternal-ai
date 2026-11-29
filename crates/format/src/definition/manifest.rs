@@ -34,6 +34,18 @@ pub struct Refusal {
     pub(crate) site: Site,
 }
 
+impl Refusal {
+    /// Check whether this bound rule governs the given canonical operation.
+    pub fn matches(&self, owner: &str, kind: &str, operation: &str) -> bool {
+        self.resolved
+            .strip_prefix(owner)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .and_then(|rest| rest.strip_prefix(kind))
+            .and_then(|rest| rest.strip_prefix('.'))
+            == Some(operation)
+    }
+}
+
 /// A checked plugin identity and its install declarations.
 #[derive(Clone, Debug)]
 pub struct Manifest {

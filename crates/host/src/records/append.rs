@@ -279,6 +279,10 @@ pub(super) fn make_append(
     receipt: Option<&Receipt>,
 ) -> Result<(Head, Record, Vec<u8>)> {
     let kind = space.kind(&head.kind)?;
+    let owner = head.kind.split_once('.').expect("qualified kind").0;
+    let inputs = space
+        .has_refusals(kind.compiled, owner, "append record")
+        .then(|| input.refusal_inputs());
     let (mut record, mut bytes) = encode(
         space,
         &kind,
@@ -288,6 +292,16 @@ pub(super) fn make_append(
         (head.length, head.version + 1),
         now,
     )?;
+    if let Some((inputs, body)) = inputs {
+        space.check_refusals(
+            owner,
+            kind.compiled,
+            "append record",
+            Some(&space.row(head.id)?.fields),
+            &inputs,
+            body.as_deref(),
+        )?;
+    }
     if let Some(receipt) = receipt {
         record.anchor = seal::key_anchor(
             space,

@@ -2823,7 +2823,7 @@ records:
   planned: yes/no, default no
   volume: = weight * reps
   e1rm: = weight * (1 + reps / 30)
-row: title plan day, time date, volume
+row: time date, plan day, volume
 page: records(exercise, weight, reps, reserve), body
 operations:
   add: plan day, date

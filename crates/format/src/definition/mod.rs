@@ -21,13 +21,20 @@ mod line_claims;
 pub use dav::{DavComponent, DavMapping, DavProperty};
 pub use line_claims::{CheckboxMapping, LineClaim, LineForm};
 mod manifest;
-mod places;
+pub(crate) mod places;
+mod presentation;
+mod profile;
 mod secondary;
 
-pub use collection::{Collection, CollectionView, ShareSource, Sort, Source, Total};
-pub use kind::{Editability, ItemForm, Kind, PageEntry};
+pub use collection::{
+    BoardMove, Collection, CollectionView, ColumnSource, ShareSource, Sort, Source, Total,
+    ViewColumn,
+};
+pub use kind::{Editability, ItemForm, Kind};
 pub use manifest::{Manifest, Program, Refusal, same_program_update_surface};
 pub use places::{ComposerBindings, Fill, FillBinding, Slot};
+pub use presentation::{PageEntry, RecordSection, RowEntry, RowRole};
+pub use profile::{ProfileNavigation, parse_profile_navigation};
 pub use secondary::{AgentRule, AgentRules, Sidebar, SidebarEntry, parse_agent_rules};
 
 /// One supplied entry in a plugin folder.
@@ -169,6 +176,33 @@ pub fn parse_plugin(
         parse().map_err(|error| located(error, file.path))?;
     }
     install::verify(&plugin, &paths, options)?;
+    let slots: Vec<_> = plugin
+        .manifest
+        .slots
+        .iter()
+        .filter_map(|(id, slot)| {
+            let (kind, operation) = install::operation(&plugin, slot.input_operation.as_deref()?)?;
+            Some((
+                id.clone(),
+                format!("{}.{}", plugin.manifest.id, kind.id),
+                operation.name.clone(),
+            ))
+        })
+        .collect();
+    for (id, kind, operation) in slots {
+        let slot = plugin.manifest.slots.get_mut(&id).expect("resolved slot");
+        slot.resolved_operation = Some(format!("{kind}.{operation}"));
+        slot.target_kind = Some(kind);
+    }
+    for collection in plugin.collections.values_mut() {
+        collection::bind::views(
+            collection,
+            &plugin.manifest.id,
+            &plugin.kinds,
+            options.installed,
+        )
+        .map_err(|error| located(error, &format!("collections/{}.md", collection.id)))?;
+    }
     refusals::verify(&mut plugin.manifest, options).map_err(|error| located(error, "plugin.md"))?;
     extensions::verify(&plugin, options, &paths).map_err(|error| located(error, "plugin.md"))?;
     Ok(plugin)
@@ -239,7 +273,7 @@ pub(super) fn text(
     Ok(value)
 }
 
-fn icon(value: &str, site: Site) -> Result<String, Diagnostic> {
+pub(crate) fn icon(value: &str, site: Site) -> Result<String, Diagnostic> {
     lines::id(value, site)?;
     Ok(value.into())
 }

@@ -26,49 +26,31 @@ pub(crate) fn parse(
         };
         let mut operation = parse_operation(name, value, site)?;
         at += 1;
-        if let Some(input) = lines.get(at).filter(|line| line.depth > depth) {
-            if !operation.is_coded()
-                || input.depth != depth + 1
-                || !input
-                    .entry()?
-                    .is_some_and(|(key, value, _)| key == "inputs" && value.is_empty())
-            {
-                return Err(input
-                    .site
-                    .error("Only coded operations may nest an inputs block"));
-            }
-            let header = at;
+        let start = at;
+        while lines.get(at).is_some_and(|line| line.depth > depth) {
             at += 1;
-            while lines.get(at).is_some_and(|line| line.depth > depth + 1) {
-                at += 1;
-            }
-            if header + 1 == at {
-                return Err(input.site.error("Declare at least one input field"));
-            }
-            for line in &lines[header + 1..at] {
-                if line.depth != depth + 2 {
-                    return Err(line.site.error("Indent an input once under inputs"));
+        }
+        for section in crate::definition::sections(&lines[start..at], depth + 1)? {
+            match section.key {
+                "label" => {
+                    section.alone()?;
+                    operation.label = Some(crate::definition::places::quoted(
+                        section.value,
+                        section.site,
+                    )?);
                 }
-                let (name, value, site) = line
-                    .entry()?
-                    .ok_or_else(|| line.site.error("Declare a name and type for the input"))?;
-                if name != "item" {
-                    lines::field_name(name, line.site)?;
+                "icon" => {
+                    section.alone()?;
+                    operation.icon = Some(crate::definition::icon(section.value, section.site)?);
                 }
-                let field = field::declaration(value, site, line)?;
-                if let Some(site) = field.badge {
-                    return Err(site.error("A badge is a row field flag"));
+                "inputs" if operation.is_coded() => {
+                    section.block()?;
+                    parse_inputs(&mut operation, section.children, depth + 2)?;
                 }
-                if field.field_type.is_none()
-                    || field.heading
-                    || field.sidecar.is_some()
-                    || field.from_metadata
-                    || field.per_person
-                {
-                    return Err(site.error("An operation input must declare a stored type"));
-                }
-                if operation.inputs.insert(name.into(), field).is_some() {
-                    return Err(site.error(format!("The operation input {name} is written twice")));
+                _ => {
+                    return Err(section
+                        .site
+                        .error("Use label, icon or coded operation inputs"));
                 }
             }
         }
@@ -88,6 +70,29 @@ pub(crate) fn parse(
         }
     }
     Ok(operations)
+}
+
+fn parse_inputs(operation: &mut Operation, lines: &[Line], depth: usize) -> Result<(), Diagnostic> {
+    for input in crate::definition::sections(lines, depth)? {
+        input.alone()?;
+        if !matches!(input.key, "item" | "record") {
+            lines::field_name(input.key, input.line.site)?;
+        }
+        let field = field::declaration(input.value, input.site, input.line)?;
+        if field.is_badge()
+            || field.field_type.is_none()
+            || field.heading
+            || field.sidecar.is_some()
+            || field.from_metadata
+            || field.per_person
+        {
+            return Err(input
+                .site
+                .error("An operation input must declare a stored type"));
+        }
+        operation.inputs.insert(input.key.into(), field);
+    }
+    Ok(())
 }
 
 pub(super) fn parse_operation(
@@ -112,7 +117,15 @@ pub(super) fn parse_operation(
     let mut placements = Vec::new();
     let mut within = None;
     let mut phrases = false;
-    let parts = lines::parts(value, site)?;
+    let explicit_empty = value == "[]" || value.starts_with("[], ");
+    if explicit_empty && !matches!(name, "add" | "append record" | "change record") {
+        return Err(site.error("An explicit empty input list requires a creation or record form"));
+    }
+    let (arguments, site) = match value.strip_prefix("[], ") {
+        Some(arguments) => (arguments, site.after("[], ")),
+        None => (value, site),
+    };
+    let parts = lines::parts(arguments, site)?;
     let mut terms = Vec::new();
     for (part, site) in parts {
         match part {
@@ -154,6 +167,7 @@ pub(super) fn parse_operation(
             .collect()
     };
     let code = terms.len() == 1 && terms[0].0 == "code";
+    let explicit_fields = explicit_empty || !terms.is_empty();
     let form = match name {
         "add" | "change" | "remove" | "duplicate" if code => OperationForm::Code,
         "add" => OperationForm::Add {
@@ -211,6 +225,9 @@ pub(super) fn parse_operation(
         condition,
         placements,
         inputs: BTreeMap::new(),
+        label: None,
+        icon: None,
+        explicit_fields,
         site,
     })
 }
