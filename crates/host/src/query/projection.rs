@@ -1,5 +1,6 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
-use super::{Budget, Clock, QueryInput, record_projection, typed_projection};
+use super::{Budget, QueryInput, record_projection, typed_projection};
+use crate::clock::Clock;
 use crate::declarations::catalogue::surfaces;
 use crate::declarations::{
     self, Kind,
@@ -216,13 +217,10 @@ pub(super) fn row(
         })
         .collect::<Vec<_>>();
     let context = format::EvalContext {
-        today: Some(&clock.today),
-        now: Some(&clock.now),
-        offset_seconds: Some(clock.offset),
         state: input.state.as_ref(),
         records: &records,
         record_positions: input.state.as_ref().map(|_| &input.record_positions),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     let when = budget.work(|steps| {
         format::operation_conditions_bounded(
@@ -239,6 +237,7 @@ pub(super) fn row(
     let computed_values = Value::Object(
         computed
             .iter()
+            .chain(&input.added_computed)
             .map(|(key, value)| {
                 let field = collection.fields.get(key).or_else(|| kind.fields.get(key));
                 (
@@ -248,7 +247,16 @@ pub(super) fn row(
             })
             .collect(),
     );
-    let computed = map(computed, budget)?;
+    let mut computed = map(computed, budget)?;
+    computed
+        .as_object_mut()
+        .expect("computed field map")
+        .extend(
+            map(&input.added_computed, budget)?
+                .as_object()
+                .expect("added field map")
+                .clone(),
+        );
     let mut state = serde_json::Map::new();
     let mut state_values = serde_json::Map::new();
     if let Some(values) = &input.state {
@@ -265,6 +273,20 @@ pub(super) fn row(
     budget.json("stateValues", &state_values)?;
     result["computedValues"] = computed_values;
     result["stateValues"] = state_values;
+    for (key, value) in &input.added {
+        let encoded = wire::tagged(value);
+        budget.json(key, &encoded)?;
+        result["values"][key] = encoded;
+    }
+    result["fields"]
+        .as_object_mut()
+        .expect("stored field map")
+        .extend(
+            map(&input.added, budget)?
+                .as_object()
+                .expect("added field map")
+                .clone(),
+        );
     result["computed"] = computed;
     result["state"] = Value::Object(state);
     result["applicability"] = actions::applicability(
@@ -280,13 +302,15 @@ pub(super) fn row(
 }
 
 pub(super) fn base(kind: &Kind<'_>, row: &Row, budget: &mut Budget) -> Result<Value> {
-    for (key, value) in &row.fields {
+    let mut fields = serde_json::Map::new();
+    for (key, value) in row.fields.iter().filter(|(key, _)| !key.contains('.')) {
         budget.json(key, value)?;
+        fields.insert(key.clone(), value.clone());
     }
     let values = Value::Object(wire::project_fields(&kind.fields, &row.fields)?);
     budget.json("values", &values)?;
     Ok(
-        json!({"id":row.head.id,"kind":row.head.kind,"fields":row.fields,"values":values,
+        json!({"id":row.head.id,"kind":row.head.kind,"fields":fields,"values":values,
         "version":row.head.version,"edited":row.head.edited}),
     )
 }

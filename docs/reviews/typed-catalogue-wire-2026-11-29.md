@@ -73,7 +73,7 @@ dynamic schema includes a type and value discriminator. Fixed schemas
 supply the type outside the value. Numbers are decimal strings, including
 numbers inside lists. Money uses an exact amount and currency string.
 
-An optional `civil` object on a query, detail read or live subscription
+An optional `clock` object on a query, detail read or live subscription
 carries the client date and IANA zone. Query and detail share the same
 evaluation clock. A live subscription advances its date when the local
 day changes. Declared defaults use `{"type":"literal","value":false}` or

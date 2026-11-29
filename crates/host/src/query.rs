@@ -3,9 +3,6 @@ mod ad_hoc;
 mod state;
 pub(crate) use state::state;
 mod budget;
-mod clock;
-pub(crate) use clock::Civil;
-use clock::Clock;
 mod projection;
 mod record_projection;
 mod search;
@@ -14,6 +11,7 @@ mod typed_projection;
 #[cfg(test)]
 mod tests;
 
+use crate::clock::{ClientClock, Clock};
 use crate::declarations::catalogue::actions::{self, Target};
 use crate::declarations::{self, Collection, Kind};
 use crate::internal;
@@ -33,6 +31,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
+    clock: Option<ClientClock>,
     from: Option<String>,
     collection: Option<String>,
     #[serde(rename = "where")]
@@ -40,7 +39,6 @@ pub(crate) struct Query {
     #[serde(default)]
     sort: Vec<String>,
     search: Option<String>,
-    civil: Option<Civil>,
     cursor: Option<String>,
     limit: Option<usize>,
     #[serde(default)]
@@ -51,10 +49,69 @@ pub(crate) struct Query {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Read {
     item: Uuid,
-    civil: Option<Civil>,
+    clock: Option<ClientClock>,
 }
 
-pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value> {
+pub(crate) fn query(space: &mut Space, actor: &Actor, input: Query) -> Result<Value> {
+    live_query(space, actor, input, false)
+}
+
+pub(crate) fn live_query(
+    space: &mut Space,
+    actor: &Actor,
+    input: Query,
+    refresh: bool,
+) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), refresh)?;
+    select(space, actor, input, &clock, None)
+}
+
+pub(crate) fn open_extension(
+    space: &Space,
+    actor: &Actor,
+    name: &str,
+    input: &Value,
+) -> Result<Option<Value>> {
+    let Some((owner, rest)) = name.split_once('.') else {
+        return Ok(None);
+    };
+    let Some((kind, operation)) = rest.split_once('.') else {
+        return Ok(None);
+    };
+    if !operation.contains('.') {
+        return Ok(None);
+    }
+    let qualified = format!("{owner}.{kind}");
+    let Ok(kind) = space.kind(&qualified) else {
+        return Ok(None);
+    };
+    let Some((binding, name)) = space.extension_operation(actor, &kind, operation) else {
+        return Ok(None);
+    };
+    if !matches!(
+        binding.extension.operations[&name].form,
+        format::OperationForm::Open(_)
+    ) {
+        return Ok(None);
+    }
+    if actor.via.is_some() {
+        return Err(Error::forbidden("Only a person can open this view."));
+    }
+    if input.as_object().is_none_or(|input| !input.is_empty()) {
+        return Err(Error::invalid_input("This open operation takes no inputs."));
+    }
+    let query = crate::decode(serde_json::json!({ "from": &qualified }))?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
+    select(space, actor, query, &clock, Some((binding, name))).map(Some)
+}
+
+fn select(
+    space: &Space,
+    actor: &Actor,
+    input: Query,
+    clock: &Clock,
+    open: Option<(declarations::extensions::Binding<'_>, String)>,
+) -> Result<Value> {
     let (from, collection) = match (&input.from, &input.collection) {
         (Some(from), None) => (
             from.to_owned(),
@@ -89,6 +146,9 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         if !matches!(sort.field.as_str(), "manual" | "edited" | "id" | "kind")
             && !kind.fields.contains_key(&sort.field)
             && !collection.fields.contains_key(&sort.field)
+            && !space
+                .extensions(actor, kind.id, kind.compiled)
+                .any(|binding| binding.field(&sort.field).is_some())
         {
             return Err(Error::invalid_input("Unknown sort field."));
         }
@@ -100,7 +160,6 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         .transpose()
         .map_err(|_| Error::invalid_input("Invalid query cursor."))?;
     let mut budget = Budget::default();
-    let clock = Clock::new(input.civil.as_ref())?;
     let mut search = search::Search::new(input.search.as_deref(), &kind.search)?;
     let mut rows = Vec::new();
     let mut inputs = Vec::new();
@@ -112,15 +171,27 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         } else {
             budget.records(space, row.head.id)?
         };
-        inputs.push(query_input(
-            space,
-            actor,
-            &kind,
-            row,
-            &records,
-            &clock,
-            &mut budget,
-        )?);
+        let candidate = query_input(space, actor, &kind, row, &records, clock, &mut budget)?;
+        if let Some((binding, operation)) = &open {
+            let context = format::EvalContext { ..clock.context() };
+            let visible = budget.work(|steps| {
+                binding.extension.open_matches(
+                    &binding.manifest.id,
+                    kind.compiled,
+                    operation,
+                    format::Row {
+                        fields: &candidate.fields,
+                        metadata: &candidate.metadata,
+                    },
+                    &context,
+                    steps,
+                )
+            })?;
+            if !visible {
+                continue;
+            }
+        }
+        inputs.push(candidate);
         if input.records {
             record_rows.push(records);
         }
@@ -135,7 +206,7 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
             offset: 0,
             limit: rows.len(),
         },
-        &clock,
+        clock,
         &|index, row| search.matches(index, row),
         &mut budget,
     )?;
@@ -150,7 +221,7 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         result,
         cursor,
         limit,
-        &clock,
+        clock,
         &mut budget,
     )?;
     let write = space.permits(actor, kind.id, true).is_ok();
@@ -169,7 +240,8 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
     Ok(result)
 }
 
-pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
+pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), false)?;
     let row = space.row(input.item)?;
     space.permits(actor, &row.head.kind, false)?;
     let kind = space.kind(&row.head.kind)?;
@@ -193,7 +265,6 @@ pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
     } else {
         let mut collection = ad_hoc(None, &[])?;
         collection.ignoring_default = true;
-        let clock = Clock::new(input.civil.as_ref())?;
         let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
         let result = execute(
             &collection,
@@ -238,6 +309,8 @@ fn load_record_file(space: &Space, row: &Row, budget: &mut Budget) -> Result<Vec
 
 struct QueryInput {
     fields: format::Fields,
+    added: format::Fields,
+    added_computed: format::Fields,
     metadata: format::Fields,
     state: Option<format::Fields>,
     records: Vec<format::Fields>,
@@ -314,12 +387,7 @@ fn query_input(
             fields: &empty,
             metadata: &empty,
         };
-        let context = format::EvalContext {
-            today: Some(&clock.today),
-            now: Some(&clock.now),
-            offset_seconds: Some(clock.offset),
-            ..format::EvalContext::default()
-        };
+        let context = format::EvalContext { ..clock.context() };
         for (name, field) in &kind.state {
             if !state.contains_key(name)
                 && let Some(default) = &field.default
@@ -350,16 +418,52 @@ fn query_input(
             ]))
         })
         .collect::<Result<Vec<_>>>()?;
-    for (key, value) in &row.fields {
+    let metadata = format::Fields::from([
+        ("id".into(), format::Value::Text(row.head.id.to_string())),
+        ("kind".into(), format::Value::Text(row.head.kind.clone())),
+        ("edited".into(), at(row.head.edited)?),
+    ]);
+    let mut fields = format::Fields::new();
+    for (key, value) in row.fields.iter().filter(|(key, _)| !key.contains('.')) {
         budget.json(key, value)?;
+        fields.insert(key.clone(), declarations::as_format(value)?);
     }
+    let mut added = format::Fields::new();
+    let mut added_computed = format::Fields::new();
+    let context = format::EvalContext { ..clock.context() };
+    for binding in space.extensions(actor, kind.id, kind.compiled) {
+        let stored = declarations::extensions::values(&binding, &row.fields)?;
+        let mut scoped = fields.clone();
+        scoped.extend(stored.clone());
+        for (key, value) in &stored {
+            budget.format(key, value)?;
+        }
+        added.extend(stored);
+        added_computed.extend(budget.work(|steps| {
+            binding.extension.compute_fields_bounded(
+                &binding.manifest.id,
+                owner,
+                kind.compiled,
+                format::Row {
+                    fields: &scoped,
+                    metadata: &metadata,
+                },
+                &context,
+                steps,
+            )
+        })?);
+    }
+    fields.extend(
+        added
+            .iter()
+            .chain(&added_computed)
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
     Ok(QueryInput {
-        fields: declarations::as_fields(&row.fields)?,
-        metadata: format::Fields::from([
-            ("id".into(), format::Value::Text(row.head.id.to_string())),
-            ("kind".into(), format::Value::Text(row.head.kind.clone())),
-            ("edited".into(), at(row.head.edited)?),
-        ]),
+        fields,
+        added,
+        added_computed,
+        metadata,
         state,
         records: stamps,
         record_positions,
@@ -382,7 +486,7 @@ pub(crate) fn contains(
     } else {
         budget.records(space, row.head.id)?
     };
-    let clock = Clock::new(None)?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
     let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
     let page = format::Page {
         offset: 0,
@@ -450,11 +554,8 @@ fn execute(
         })
         .collect::<BTreeMap<_, _>>();
     let context = format::EvalContext {
-        today: Some(&clock.today),
-        now: Some(&clock.now),
-        offset_seconds: Some(clock.offset),
         rows: Some(&contexts),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     budget.work(|steps| {
         format::evaluate_query_bounded(

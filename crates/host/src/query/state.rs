@@ -1,6 +1,6 @@
 //! Per-viewer values and checked state actions.
 
-use super::{Budget, Clock, query_input};
+use super::{Budget, query_input};
 use crate::declarations::{self, FieldType, Fields, Kind};
 use crate::internal;
 use crate::space::Space;
@@ -183,7 +183,7 @@ fn plan(
     } else {
         budget.records(space, item)?
     };
-    let clock = Clock::new(None)?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
     let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
     let empty = format::Fields::new();
     let records: Vec<_> = input
@@ -198,10 +198,7 @@ fn plan(
         state: input.state.as_ref(),
         records: &records,
         record_positions: Some(&input.record_positions),
-        today: Some(&clock.today),
-        now: Some(&clock.now),
-        offset_seconds: Some(clock.offset),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     let input = format::OperationInput {
         item: Some(format::Row {

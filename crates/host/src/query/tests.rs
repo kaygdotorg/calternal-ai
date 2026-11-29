@@ -37,7 +37,7 @@ fn query_charges_declared_viewer_defaults_before_every_candidate_copy() {
         hash: [0; 32],
     };
     let input = || Query {
-        civil: None,
+        clock: None,
         from: Some("sample.entries".into()),
         collection: None,
         filter: None,
@@ -56,7 +56,7 @@ fn query_charges_declared_viewer_defaults_before_every_candidate_copy() {
             fields: Default::default(),
         },
     );
-    let single = query(&space, &actor, input()).unwrap();
+    let single = query(&mut space, &actor, input()).unwrap();
     assert_eq!(
         single["rows"][0]["state"]["draft"].as_str().unwrap().len(),
         16_000
@@ -72,7 +72,7 @@ fn query_charges_declared_viewer_defaults_before_every_candidate_copy() {
             },
         );
     }
-    let Err(error) = query(&space, &actor, input()) else {
+    let Err(error) = query(&mut space, &actor, input()) else {
         panic!("repeated viewer defaults exceeded the work budget")
     };
     assert_eq!(error.code, ErrorCode::TooLarge);

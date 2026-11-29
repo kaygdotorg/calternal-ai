@@ -5,8 +5,10 @@
 //! request path. Subscriptions reuse the host's authorized `s.query` and
 //! `s.read` paths so viewer-scoped formulas and access checks are never
 //! duplicated.
-mod civil;
+mod hub;
+pub(crate) use hub::Hub;
 mod limits;
+mod midnight;
 mod run_logs;
 mod subscribe;
 mod wire;
@@ -16,7 +18,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use calternal_types::{AccountId, Actor, Error, ErrorCode, SpaceId};
+use calternal_types::{Actor, Error, ErrorCode, SpaceId};
 pub(crate) use limits::Accounts;
 use limits::Connection;
 use serde::{Deserialize, Serialize};
@@ -34,42 +36,6 @@ pub const MAX_CLIENT_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_SUBSCRIPTIONS: usize = 24;
 
 const SPACE_CHANNEL_CAPACITY: usize = 256;
-
-/// Live notification channels for one space, separated by viewer. Channels
-/// carry invalidations only. Every outgoing row and record is re-read with
-/// the receiving account's authority before it enters a socket frame.
-#[derive(Default)]
-pub(crate) struct Hub {
-    viewers: HashMap<AccountId, broadcast::Sender<()>>,
-}
-
-impl Hub {
-    pub(crate) fn subscribe(&mut self, account: AccountId) -> broadcast::Receiver<()> {
-        self.viewers
-            .retain(|_, sender| sender.receiver_count() != 0);
-        self.viewers
-            .entry(account)
-            .or_insert_with(|| broadcast::channel(SPACE_CHANNEL_CAPACITY).0)
-            .subscribe()
-    }
-
-    pub(crate) fn has_subscribers(&self) -> bool {
-        self.viewers
-            .values()
-            .any(|sender| sender.receiver_count() != 0)
-    }
-
-    // The space lock serializes this nonblocking publication with the commit.
-    // A private invalidation is kept out of other accounts' lagged streams.
-    pub(crate) fn notify(&mut self, viewer: Option<AccountId>) {
-        self.viewers.retain(|account, sender| {
-            if viewer.is_none_or(|viewer| viewer == *account) {
-                let _ = sender.send(());
-            }
-            sender.receiver_count() != 0
-        });
-    }
-}
 
 pub(crate) async fn ws_route(
     State(host): State<Arc<Host>>,
@@ -96,7 +62,7 @@ pub(crate) async fn ws_route(
     let access = tokio::task::spawn_blocking(move || {
         storage_host.with_space_slot(&viewer, space, |storage, slot| {
             Ok((
-                storage.live.subscribe(account),
+                storage.live.subscribe(account, storage.zones.get(account)),
                 storage.runs.logs.subscribe(),
                 slot.live_codecs.clone(),
             ))
@@ -142,7 +108,6 @@ enum ClientFrame {
 #[serde(deny_unknown_fields)]
 struct RecordsRequest {
     item: Uuid,
-    civil: Option<crate::query::Civil>,
     after: Option<String>,
 }
 
@@ -232,12 +197,10 @@ enum Subscription {
     },
     Query {
         input: Value,
-        civil: Option<civil::Cursor>,
         last_payload: Option<blake3::Hash>,
     },
     Records {
         item: Uuid,
-        civil: Option<civil::Cursor>,
         last_anchor: Option<String>,
         last_version: u64,
         last_count: usize,
@@ -289,7 +252,6 @@ async fn serve_socket(
                 if socket.check().await.is_err() {
                     break;
                 }
-                pending_rows |= civil::rollover(&mut subs).await;
             }
             incoming = socket.recv() => {
                 let Some(Ok(message)) = incoming else { break };
@@ -393,25 +355,19 @@ async fn eval_subscription(
         Subscription::RunLog { .. } => Ok(()),
         Subscription::Query {
             input,
-            civil,
             last_payload,
         } => {
-            if let Some(civil) = civil {
-                input["civil"] = json!(civil.context);
-            }
-            let mut value = host
-                .clone()
-                .trusted_call(
-                    actor.clone(),
-                    space,
-                    Call {
-                        call: "s.query".into(),
-                        input: input.clone(),
-                        idempotency_key: None,
-                        slot_selection: None,
-                    },
-                )
-                .await?;
+            let input = crate::decode(input.clone())?;
+            let refresh = last_payload.is_some();
+            let actor = actor.clone();
+            let host = host.clone();
+            let mut value = tokio::task::spawn_blocking(move || {
+                host.with_space(&actor, space, |storage| {
+                    crate::query::live_query(storage, &actor, input, refresh)
+                })
+            })
+            .await
+            .map_err(crate::internal)??;
             let frame = ServerFrame::Rows {
                 sub: sub_id.to_owned(),
                 rows: std::mem::take(&mut value["rows"]),
@@ -432,7 +388,6 @@ async fn eval_subscription(
         }
         Subscription::Records {
             item,
-            civil,
             last_anchor,
             last_version,
             last_count,
@@ -445,7 +400,7 @@ async fn eval_subscription(
                     space,
                     Call {
                         call: "s.read".into(),
-                        input: json!({ "item": item, "civil": civil.as_ref().map(|cursor| &cursor.context) }),
+                        input: json!({ "item": item }),
                         idempotency_key: None,
                         slot_selection: None,
                     },

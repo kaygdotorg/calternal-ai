@@ -5,11 +5,7 @@ use calternal_types::{Error, Result};
 
 pub(super) fn check(plugin: &Plugin) -> Result<()> {
     let manifest = &plugin.manifest;
-    if !manifest.extensions.is_empty() {
-        return Err(Error::forbidden(
-            "This host cannot apply plugin extensions.",
-        ));
-    }
+    super::extensions::admit(plugin)?;
     for directive in &manifest.directives {
         let reason = match directive.key.as_str() {
             "outside" => "This host cannot grant outside access requested by the plugin.",
@@ -199,7 +195,7 @@ pub(super) fn check(plugin: &Plugin) -> Result<()> {
     Ok(())
 }
 
-fn check_field(field: &Field) -> Result<()> {
+pub(super) fn check_field(field: &Field) -> Result<()> {
     if field.period.is_some() {
         return Err(Error::forbidden(
             "This host cannot supply historical rows for a per-period field.",
@@ -254,14 +250,11 @@ mod tests {
             ("kinds/messages.md".into(), kind("")),
         ]);
         let installed = [parse_plugin(&base, false, None, &[]).unwrap()];
-        for (block, expected) in [(
-            "extends:\n  [base.messages]:\n    fields:\n      flag: yes/no\n",
-            "This host cannot apply plugin extensions.",
-        )] {
-            let entry = BTreeMap::from([("plugin.md".into(), plugin("extra", block))]);
-            let result = parse_plugin(&entry, false, None, &installed);
-            assert_eq!(result.err().unwrap().message, expected);
-        }
+        let sidebar = BTreeMap::from([(
+            "plugin.md".into(),
+            plugin("extra", "extends:\n  home:\n    - Extra\n"),
+        )]);
+        assert!(parse_plugin(&sidebar, false, None, &installed).is_err());
         let mut protected = base;
         protected.insert("kinds/messages.md".into(), kind("protected: title\n"));
         let result = parse_plugin(&protected, false, None, &[]);

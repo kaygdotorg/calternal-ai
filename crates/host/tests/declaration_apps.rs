@@ -421,15 +421,16 @@ A sample with exact values.
         }),
         "",
     );
-    let civil = json!({"date":"2026-11-29","zone":"America/New_York"});
+    let today = time::OffsetDateTime::now_utc().date().to_string();
+    let clock = json!({"date":today,"zone":"UTC"});
     let read = f
-        .call("s.read", json!({"item":id,"civil":civil}), None)
+        .call("s.read", json!({"item":id,"clock":clock}), None)
         .unwrap();
-    let query = f.query(json!({"from":"exact.samples","civil":civil}));
+    let query = f.query(json!({"from":"exact.samples","clock":clock}));
     let row = &query["rows"][0];
     assert_eq!(read["values"], row["values"]);
     assert_eq!(read["computedValues"], row["computedValues"]);
-    assert_eq!(row["computedValues"]["shown"], "2026-11-29");
+    assert_eq!(row["computedValues"]["shown"], today);
     let values = &row["values"];
     assert_eq!(values["exact"], "9007199254740993");
     assert_eq!(values["money"], "12.5 EUR");
@@ -440,7 +441,7 @@ A sample with exact values.
     assert_eq!(values["instant"], "2026-11-29T09:00:00-05:00");
     assert_eq!(values["enabled"], false);
     assert_eq!(values["word"], "false");
-    let tags = f.query(json!({"collection":"exact:collections/tagged","civil":civil}));
+    let tags = f.query(json!({"collection":"exact:collections/tagged","clock":clock}));
     assert_eq!(tags["grouping"].as_array().unwrap().len(), 2);
     assert_eq!(
         tags["rows"][0]["groupIds"],
@@ -448,7 +449,7 @@ A sample with exact values.
     );
     f.add("exact.samples", json!({"word":"false"}), "");
     f.add("exact.samples", json!({}), "");
-    let query = f.query(json!({"collection":"exact:collections/all","civil":civil}));
+    let query = f.query(json!({"collection":"exact:collections/all","clock":clock}));
     let groups = query["grouping"].as_array().unwrap();
     assert_eq!(groups.len(), 3);
     let keys = groups
