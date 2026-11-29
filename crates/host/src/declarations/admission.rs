@@ -5,11 +5,6 @@ use calternal_types::{Error, Result};
 
 pub(super) fn check(plugin: &Plugin) -> Result<()> {
     let manifest = &plugin.manifest;
-    if !manifest.refusals.is_empty() {
-        return Err(Error::forbidden(
-            "This host cannot enforce plugin refusal rules.",
-        ));
-    }
     if !manifest.extensions.is_empty() {
         return Err(Error::forbidden(
             "This host cannot apply plugin extensions.",
@@ -270,16 +265,10 @@ mod tests {
             ("kinds/messages.md".into(), kind("")),
         ]);
         let installed = [parse_plugin(&base, false, None, &[]).unwrap()];
-        for (block, expected) in [
-            (
-                "refuses:\n  [base.messages.add]:\n    yes, \"Choose a different message\"\n",
-                "This host cannot enforce plugin refusal rules.",
-            ),
-            (
-                "extends:\n  [base.messages]:\n    fields:\n      flag: yes/no\n",
-                "This host cannot apply plugin extensions.",
-            ),
-        ] {
+        for (block, expected) in [(
+            "extends:\n  [base.messages]:\n    fields:\n      flag: yes/no\n",
+            "This host cannot apply plugin extensions.",
+        )] {
             let entry = BTreeMap::from([("plugin.md".into(), plugin("extra", block))]);
             let result = parse_plugin(&entry, false, None, &installed);
             assert_eq!(result.err().unwrap().message, expected);

@@ -340,17 +340,19 @@ impl Host {
                     self.write_and_notify(actor, space, call, chain).await
                 }
                 "s.declarations" | "s.query" | "s.read" | "s.write" | "s.state" | "s.me"
-                | "s.space" | "index.rebuild" => tokio::task::spawn_blocking(move || {
-                    self.call_scoped(
-                        actor,
-                        space,
-                        call,
-                        chain.session.as_ref(),
-                        chain.run.as_ref(),
-                    )
-                })
-                .await
-                .map_err(internal)?,
+                | "s.space" | "s.refusals.set" | "index.rebuild" => {
+                    tokio::task::spawn_blocking(move || {
+                        self.call_scoped(
+                            actor,
+                            space,
+                            call,
+                            chain.session.as_ref(),
+                            chain.run.as_ref(),
+                        )
+                    })
+                    .await
+                    .map_err(internal)?
+                }
                 _ => self.dispatch_code(actor, space, call, chain).await,
             }
         })
@@ -444,6 +446,20 @@ impl Host {
                     )
                     .to_hex()
                     .to_string();
+                    let (kind, operation) = invocation
+                        .selector
+                        .split_once('.')
+                        .expect("qualified selector");
+                    let kind = &storage.plugins[&invocation.plugin].kinds[kind];
+                    let target = invocation.item.map(|item| storage.row(item)).transpose()?;
+                    storage.check_refusals(
+                        &invocation.plugin,
+                        kind,
+                        operation,
+                        target.map(|row| &row.fields),
+                        call.input.as_object().unwrap_or(&serde_json::Map::new()),
+                        None,
+                    )?;
                     let endpoint = host.endpoint(storage, &invocation.plugin)?;
                     if keyed {
                         let actor_key = format!("coded-gesture:{}", who.account);

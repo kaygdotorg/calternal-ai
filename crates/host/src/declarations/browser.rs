@@ -91,6 +91,18 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                 )
             })
             .collect();
+        if actor.via.is_none() {
+            view["refusals"] = json!(
+                plugin
+                    .manifest
+                    .refusals
+                    .iter()
+                    .enumerate()
+                    .map(|(index, rule)| json!({"index":index,"target":rule.target,
+                    "message":rule.message,"enabled":space.refusal_policy.enabled(id, index)}))
+                    .collect::<Vec<_>>()
+            );
+        }
         view["sidebars"] = Value::Object(sidebars);
         view["slots"] = Value::Object(plugin.manifest.slots.iter().map(|(key, slot)| {
             let cardinality = if slot.multiple { "many" } else { "single" };
