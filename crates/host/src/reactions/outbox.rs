@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS change_delivery_failures (
 ";
 
 impl Batch {
+    /// Verify capacity under the publishing space lock.
     pub(super) fn reserve(&self, db: &Connection) -> Result<()> {
         let count: i64 = db
             .query_row(
@@ -96,6 +97,7 @@ pub(crate) fn next_observation(db: &Connection) -> Result<Option<AccountId>> {
         .transpose()
 }
 
+/// Spend one attempt durably before handing the delivery to the worker.
 pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
     let now = calternal_types::now_ms();
     let tx = db.transaction().map_err(internal)?;
@@ -124,6 +126,7 @@ pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
     serde_json::from_str(&data).map(Some).map_err(internal)
 }
 
+/// Acknowledge success or persist the next retry or terminal failure.
 pub(super) fn complete(db: &mut Connection, key: &str, error: Option<ErrorCode>) -> Result<()> {
     match error {
         None => {

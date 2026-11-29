@@ -2,6 +2,7 @@
 use super::*;
 use crate::sandbox::OutputEvent;
 
+/// Relay ordered output while retaining a separate terminal status channel.
 pub(super) async fn monitor_run(
     run_id: Uuid,
     mut events: mpsc::Receiver<OutputEvent>,
