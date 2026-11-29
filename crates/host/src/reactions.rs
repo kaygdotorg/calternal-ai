@@ -109,18 +109,9 @@ impl Host {
                 let _admission = host.admit_session_blocking(session.as_ref())?;
                 storage.runs.admit(run.as_ref())?;
                 let (result, disposition, batch) =
-                    storage.observe_write(&who, call, &ancestry, slot)?;
+                    storage.observe_write(&who, call, &ancestry, slot, reply_written.as_deref())?;
                 if disposition == Disposition::Committed {
                     storage.live.notify(None);
-                }
-                if disposition != Disposition::Previewed
-                    && let Some(written) = reply_written
-                    && result["changes"].as_array().is_some_and(|changes| {
-                        changes.iter().any(|change| change["link"].is_string())
-                    })
-                {
-                    // Only the host's append receipt has a record link.
-                    written.store(true, std::sync::atomic::Ordering::Release);
                 }
                 Ok((result, batch))
             })
@@ -234,11 +225,24 @@ impl Space {
         mut call: Call,
         ancestry: &[String],
         slot: &Slot,
+        reply_written: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(Value, Disposition, Option<(Claim, Vec<Observation>)>)> {
+        let note_append = |written: &crate::write::Written| {
+            if let Some(reply_written) = reply_written
+                && written.disposition != Disposition::Previewed
+                && written.value["changes"]
+                    .as_array()
+                    .is_some_and(|changes| changes.iter().any(|change| change["link"].is_string()))
+            {
+                // The host's receipt confirms the append before delivery
+                // work that could fail after publication.
+                reply_written.store(true, std::sync::atomic::Ordering::Release);
+            }
+        };
         let standalone = |space: &mut Self, call| {
-            space
-                .write_call(actor, call)
-                .map(|written| (written.value, written.disposition, None))
+            let written = space.write_call(actor, call)?;
+            note_append(&written);
+            Ok((written.value, written.disposition, None))
         };
         if call.input.get("preview") == Some(&Value::Bool(true)) {
             return standalone(self, call);
@@ -265,6 +269,7 @@ impl Space {
         let outbox_key = self.hash(&serde_json::to_vec(&(writer, &gesture)).map_err(internal)?);
         if receipt.replay.is_some() || listeners.is_empty() {
             let written = crate::write::write(self, actor, write)?;
+            note_append(&written);
             let batch = if written.disposition == Disposition::Replayed {
                 self.claim_observations(slot, outbox_key, cutoff)?
             } else {
@@ -352,6 +357,7 @@ impl Space {
                 return Err(error);
             }
         };
+        note_append(&written);
         if let Err(error) = self.finish_prepared(&prepared, &written.value, outbox_key, now) {
             eprintln!(
                 "calternal-host: could not record change deliveries ({:?})",

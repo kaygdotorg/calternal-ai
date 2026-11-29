@@ -29,10 +29,14 @@ fn pure_write_replay_does_not_report_a_commit() {
         slot_selection: None,
     };
     let owner = Actor::account(account);
-    let (first, disposition, _) = storage.observe_write(&owner, write(), &[], &slot).unwrap();
+    let (first, disposition, _) = storage
+        .observe_write(&owner, write(), &[], &slot, None)
+        .unwrap();
     assert!(disposition == Disposition::Committed);
     assert!(!has_outbox(&storage.db).unwrap());
-    let (replay, disposition, _) = storage.observe_write(&owner, write(), &[], &slot).unwrap();
+    let (replay, disposition, _) = storage
+        .observe_write(&owner, write(), &[], &slot, None)
+        .unwrap();
     assert_eq!(first, replay);
     assert!(disposition == Disposition::Replayed);
 }

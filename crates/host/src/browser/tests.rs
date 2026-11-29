@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn development_sign_in_seeds_both_bundles_once() {
+async fn development_sign_in_seeds_chat_but_leaves_harness_pending_approval() {
     use crate::WorkerRuntime;
     use calternal_auth::Auth;
     use std::path::PathBuf;
@@ -73,12 +73,8 @@ async fn development_sign_in_seeds_both_bundles_once() {
         .await
         .unwrap();
     let plugins = result["plugins"].as_array().unwrap();
-    for id in ["calternal-chat", "calternal-chat-claude-code"] {
-        assert_eq!(
-            plugins.iter().filter(|plugin| plugin["id"] == id).count(),
-            1
-        );
-    }
+    assert_eq!(plugins.len(), 1);
+    assert_eq!(plugins[0]["id"], "calternal-chat");
 }
 
 #[tokio::test]
