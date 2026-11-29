@@ -52,7 +52,9 @@ impl Host {
             let entry = entry.map_err(internal)?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Ok(id) = name.parse::<SpaceId>() else { continue };
+            let Ok(id) = name.parse::<SpaceId>() else {
+                continue;
+            };
             if name != id.to_string() {
                 continue;
             }
@@ -64,7 +66,8 @@ impl Host {
             let db = Connection::open_with_flags(
                 private.join("ledger.sqlite3"),
                 OpenFlags::SQLITE_OPEN_READ_ONLY,
-            ).map_err(internal)?;
+            )
+            .map_err(internal)?;
             rows += crate::reactions::previous_outbox_rows(&db)?;
         }
         if rows != 0 {
@@ -325,7 +328,9 @@ fn check_private_ledger(folder: &Folder, owner: u32) -> Result<bool> {
     };
     let metadata = ledger.metadata().map_err(internal)?;
     if metadata.uid() != owner || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
-        return Err(Error::forbidden("The space ledger must be private to the host."));
+        return Err(Error::forbidden(
+            "The space ledger must be private to the host.",
+        ));
     }
     Ok(true)
 }
@@ -358,22 +363,32 @@ mod tests {
         let auth = Auth::open(
             &root.path().join("auth"),
             AuthConfig::new("http://localhost").unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let host = Host::new(root.path().into(), auth, 7).unwrap();
         host.check_outbox_rollout().unwrap();
         let space = SpaceId::new();
         let storage = Space::open(root.path(), space, 86_400_000).unwrap();
-        storage.db.execute_batch(
-            "CREATE TABLE pending_observations (data TEXT);
+        storage
+            .db
+            .execute_batch(
+                "CREATE TABLE pending_observations (data TEXT);
              CREATE TABLE prepared_observations (data TEXT);
              INSERT INTO pending_observations VALUES ('one'),('two');
              INSERT INTO prepared_observations VALUES ('three');",
-        ).unwrap();
+            )
+            .unwrap();
         let error = host.check_outbox_rollout().unwrap_err();
         assert!(error.message.contains("has 3 rows"));
         assert!(error.message.contains("Start the previous release"));
-        assert_eq!(crate::reactions::previous_outbox_rows(&storage.db).unwrap(), 3);
-        storage.db.execute_batch("DELETE FROM pending_observations; DELETE FROM prepared_observations;").unwrap();
+        assert_eq!(
+            crate::reactions::previous_outbox_rows(&storage.db).unwrap(),
+            3
+        );
+        storage
+            .db
+            .execute_batch("DELETE FROM pending_observations; DELETE FROM prepared_observations;")
+            .unwrap();
         host.check_outbox_rollout().unwrap();
     }
 

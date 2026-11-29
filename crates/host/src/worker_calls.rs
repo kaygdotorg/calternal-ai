@@ -514,7 +514,12 @@ impl Host {
                     let fingerprint =
                         serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
                     let receipt = storage
-                        .receipt_for_effect(&actor_key, Some(&key), &fingerprint, change_event.as_deref())?
+                        .receipt_for_effect(
+                            &actor_key,
+                            Some(&key),
+                            &fingerprint,
+                            change_event.as_deref(),
+                        )?
                         .expect("coded gesture key");
                     if receipt.replay.is_none() {
                         let tx = storage.db.transaction().map_err(internal)?;
