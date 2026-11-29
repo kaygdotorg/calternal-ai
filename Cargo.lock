@@ -699,6 +699,7 @@ dependencies = [
  "calternal-plugin-host",
  "calternal-types",
  "getrandom 0.4.3",
+ "jiff",
  "percent-encoding",
  "rusqlite",
  "serde",

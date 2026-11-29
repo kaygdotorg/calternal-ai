@@ -1,5 +1,62 @@
 # Persistent Chat preview
 
+## HTTPS preview over the VPN
+
+Connect to the VPN and open
+[https://chat-preview.calternal.cloud:8443/host](https://chat-preview.calternal.cloud:8443/host).
+Enroll a separate passkey for this address. The setup code is in
+`~/Developer/lanes/chat-preview-https/data/first-owner-code` on the dev VM.
+Use the setup code privately. The first sign-in and recovery steps below also
+apply to this instance.
+
+The HTTPS host runs as `calternal-chat-preview-https.service` with its own
+data, passkeys and loopback port 24319. The
+`calternal-chat-preview-https-proxy.service` user unit runs Caddy from the
+pinned Nix shell. Caddy listens only on the VM's VPN address
+`10.69.69.237`. It serves HTTP/1.1 and passes WebSocket upgrades. HSTS and
+automatic certificate management are disabled. The proxy reads the certificate
+and key in `~/.config/calternal-preview-tls`. Restart the proxy after the
+coordinator renews the certificate.
+
+Run this command from a source checkout on the dev VM to deploy the HTTPS instance.
+
+```sh
+scripts/dev-chat-preview.sh --https
+```
+
+The script picks port 443 if the kernel permits the user to bind it.
+Otherwise it uses port 8443 and includes that port in the exact browser origin.
+The host derives the passkey RP ID from the hostname and checks browser
+requests against that one origin. The browser receives the same Secure,
+HttpOnly, SameSite=Strict `__Host-` session cookie as the localhost preview.
+
+Before the HTTPS proxy is deployed, run the disposable HTTPS smoke from the
+source checkout on the dev VM with the selected TLS port free. The smoke takes
+the real HTTPS name and certificate and uses a temporary host on port 24320.
+The VM smoke pins the VPN address for curl and Chromium while still verifying
+TLS for the hostname. On November 29 the authoritative DNS returned the VPN
+address, while the dev VM's NetBird resolver returned NXDOMAIN. Clients need
+a resolver that returns the VPN address. The smoke stops its own two transient
+user services and removes its fixture on exit.
+
+```sh
+~/bin/lock-shared nix develop -c bash -e -c '
+  npm ci
+  npm run build:plugins
+  CAL_BASE=/ CAL_OUT=dist npm run web:build
+  cargo build --locked -p calternal-host
+  scripts/smoke-dev-chat-preview-https.sh
+'
+```
+
+The smoke checks the certificate and name, the VPN bind, HTTP/1.1, the
+absence of HSTS, the secure-context setup and sign-in pages, a Chromium
+software passkey, the Secure cookie, an authenticated live WebSocket, and
+HTTP 403 for a different Origin. Native Safari and iPhone passkeys need a
+device check.
+
+## Localhost preview
+
 The preview runs on the Calternal development VM as the user service
 `calternal-chat-preview.service`. Connect from your own computer.
 
@@ -116,8 +173,7 @@ cookie delivery. The test kept the same passkey and chat after restarting
 the preview. The Playwright WebKit build on the Linux VM reported a secure
 context but exposed no native WebAuthn API. The host accepted WebKit's
 setup and sign-in requests with the test authenticator's signatures, but
-WebKit refused the Secure cookie on HTTP localhost. Use Chromium for this
-preview. Native Safari behavior has yet to be verified.
+WebKit refused the Secure cookie on HTTP localhost. Use Chromium for the localhost preview. Native Safari behavior has yet to be verified.
 
 The VM needed software EGL for the headless WebKit test. On this VM,
 the following ran with port 24317 temporarily handed from the unclaimed

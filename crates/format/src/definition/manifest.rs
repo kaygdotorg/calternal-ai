@@ -35,6 +35,11 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// Canonical installed operation used by the host's refusal index.
+    pub fn operation(&self) -> &str {
+        &self.resolved
+    }
+
     /// Check whether this bound rule governs the given canonical operation.
     pub fn matches(&self, owner: &str, kind: &str, operation: &str) -> bool {
         self.resolved

@@ -101,6 +101,8 @@ impl Space {
             .into_iter()
             .map(|plugin| (plugin.manifest.id.clone(), plugin))
             .collect();
+        self.refusal_policy
+            .reload(self.plugins.values().map(|plugin| &plugin.manifest));
         self.code = code;
         Ok(())
     }
@@ -250,6 +252,7 @@ impl Space {
             self.code.insert(declaration.manifest.id.clone(), code);
         }
         self.browser_catalog.take();
+        self.refusal_policy.index(&declaration.manifest);
         self.plugins
             .insert(declaration.manifest.id.clone(), declaration);
         Ok(())

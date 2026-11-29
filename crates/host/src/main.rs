@@ -19,13 +19,19 @@ async fn main() -> CliResult<()> {
     if let [command, root, web, sources @ ..] = args.as_slice()
         && matches!(command.as_str(), "dev-serve" | "preview-serve")
     {
-        let (sources, port) = if command == "preview-serve" {
+        let (sources, port, origin) = if command == "preview-serve" {
+            let (sources, origin) = match sources {
+                [sources @ .., flag, origin] if flag == "--origin" => {
+                    (sources, Some(origin.as_str()))
+                }
+                _ => (sources, None),
+            };
             let (port, sources) = sources.split_last().ok_or("Supply a preview port.")?;
-            (sources, Some(port.parse()?))
+            (sources, Some(port.parse()?), origin)
         } else {
-            (sources, None)
+            (sources, None, None)
         };
-        return dev::serve(Path::new(root), Path::new(web), sources, port).await;
+        return dev::serve(Path::new(root), Path::new(web), sources, port, origin).await;
     }
     let [command, root, origin, rest @ ..] = args.as_slice() else {
         return Err("usage: calternal-host serve ROOT ORIGIN ADDRESS [BUNDLES...] | install ROOT ORIGIN OWNER SPACE DIRECTORY [--official]".into());

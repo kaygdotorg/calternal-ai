@@ -1,5 +1,6 @@
 //! Dispatches installed code through the same authorized route as session calls.
 mod delivery;
+mod extensions;
 
 use crate::declarations::{Plugin, apply_fields};
 use crate::space::Space;
@@ -63,13 +64,17 @@ struct SlotGrant {
 struct Invocation {
     plugin: String,
     selector: String,
+    canonical: String,
     item: Option<Uuid>,
 }
 
 struct Target<'a> {
     plugin: &'a str,
-    kind: &'a str,
+    owner: &'a str,
+    definition: &'a calternal_format::Kind,
     operation: &'a Operation,
+    extension: Option<&'a calternal_format::KindExtension>,
+    manifest: Option<&'a calternal_format::Manifest>,
 }
 
 impl Space {
@@ -78,16 +83,23 @@ impl Space {
         let (plugin, rest) = name.split_once('.').ok_or_else(denied)?;
         let (kind, name) = rest.split_once('.').ok_or_else(denied)?;
         let installed = self.plugins.get(plugin).ok_or_else(denied)?;
-        let (kind, definition) = installed.kinds.get_key_value(kind).ok_or_else(denied)?;
+        let definition = installed.kinds.get(kind).ok_or_else(denied)?;
+        let owner = installed.manifest.id.as_str();
+        if name.contains('.') {
+            return self.added_coded(owner, definition, name).ok_or_else(denied);
+        }
         let operation = definition
             .operations
             .get(name)
             .filter(|op| op.is_coded())
             .ok_or_else(denied)?;
         Ok(Target {
-            plugin: &installed.manifest.id,
-            kind,
+            plugin: owner,
+            owner,
+            definition,
             operation,
+            extension: None,
+            manifest: None,
         })
     }
 
@@ -134,7 +146,7 @@ impl Space {
             slot: selection.slot.clone(),
             operation: format!(
                 "{}.{}.{}",
-                target.plugin, target.kind, target.operation.name
+                target.plugin, target.definition.id, target.operation.name
             ),
         })
     }
@@ -229,9 +241,13 @@ impl Space {
 
     fn invocation(&self, actor: &Actor, name: &str, input: &Value) -> Result<Invocation> {
         let target = self.target(name)?;
-        let selector = format!("{}.{}", target.kind, target.operation.name);
-        let kind = format!("{}.{}", target.plugin, target.kind);
-        if target.operation.condition.is_some() {
+        let kind = format!("{}.{}", target.owner, target.definition.id);
+        let selector = if target.extension.is_some() {
+            format!("{kind}.{}", target.operation.name)
+        } else {
+            format!("{}.{}", target.definition.id, target.operation.name)
+        };
+        if target.extension.is_none() && target.operation.condition.is_some() {
             return Err(Error::forbidden(
                 "Conditional coded operations are outside this host slice.",
             ));
@@ -253,6 +269,7 @@ impl Space {
                 return Err(Error::not_found("Item was not found."));
             }
             self.permits(actor, &row.head.kind, false)?;
+            extensions::checked_input(&target, row, input)?;
             Some(id)
         } else {
             None
@@ -260,6 +277,7 @@ impl Space {
         Ok(Invocation {
             plugin: target.plugin.into(),
             selector,
+            canonical: name.to_owned(),
             item,
         })
     }
@@ -280,6 +298,7 @@ pub(crate) fn validate_registrations(
                 .filter(|op| op.is_coded())
                 .map(move |op| format!("{kind}.{}", op.name))
         })
+        .chain(extensions::selectors(plugin))
         .collect::<std::collections::BTreeSet<_>>();
     let actual = registration
         .calls
@@ -306,6 +325,17 @@ pub(crate) fn validate_registrations(
         }
     }
     Ok(())
+}
+
+enum Dispatch {
+    Open(Value),
+    Code {
+        invocation: Invocation,
+        endpoint: Arc<Operations>,
+        key: String,
+        input: Value,
+        selection: Option<SlotGrant>,
+    },
 }
 
 type Outcome = Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
@@ -384,115 +414,134 @@ impl Host {
         let scope = run.map(|grant| grant.item);
         let ancestry = chain.plugins.clone();
         let session = chain.session.clone();
-        let (invocation, endpoint, key, input, selection) =
-            tokio::task::spawn_blocking(move || {
-                host.with_space(&who, space, |storage| {
-                    let _admission = host.admit_session_blocking(session.as_ref())?;
-                    storage.runs.admit(run.as_ref())?;
-                    let invocation = storage.invocation(&who, &call.call, &call.input)?;
-                    if scope.is_some() && scope != invocation.item {
+        let ready = tokio::task::spawn_blocking(move || {
+            host.with_space(&who, space, |storage| {
+                let _admission = host.admit_session_blocking(session.as_ref())?;
+                storage.runs.admit(run.as_ref())?;
+                if call.slot_selection.is_none()
+                    && let Some(output) =
+                        crate::query::open_extension(storage, &who, &call.call, &call.input)?
+                {
+                    return Ok(Dispatch::Open(output));
+                }
+                let invocation = storage.invocation(&who, &call.call, &call.input)?;
+                if scope.is_some() && scope != invocation.item {
+                    return Err(Error::forbidden(
+                        "The operation is outside this run's session.",
+                    ));
+                }
+                if let Some(Via::Plugin { plugin } | Via::Run { plugin, .. }) = &who.via {
+                    let canonical = &invocation.canonical;
+                    let declared = storage.plugins.get(plugin).is_some_and(|declaration| {
+                        declaration
+                            .manifest
+                            .calls
+                            .iter()
+                            .any(|name| name == canonical)
+                    });
+                    let selected = caller_grant.as_ref().is_some_and(|grant| {
+                        grant.owner == *plugin && &grant.operation == canonical
+                    });
+                    if !declared && !selected {
                         return Err(Error::forbidden(
-                            "The operation is outside this run's session.",
+                            "The operation was not declared or selected by the person.",
                         ));
                     }
-                    if let Some(Via::Plugin { plugin } | Via::Run { plugin, .. }) = &who.via {
-                        let canonical = format!("{}.{}", invocation.plugin, invocation.selector);
-                        let declared = storage.plugins.get(plugin).is_some_and(|declaration| {
-                            declaration
-                                .manifest
-                                .calls
-                                .iter()
-                                .any(|name| name == &canonical)
-                        });
-                        let selected = caller_grant.as_ref().is_some_and(|grant| {
-                            grant.owner == *plugin && grant.operation == canonical
-                        });
-                        if !declared && !selected {
+                    storage.validate_designations(&who, &call.input, scope)?;
+                }
+                let selection = call
+                    .slot_selection
+                    .as_ref()
+                    .map(|selection| {
+                        if who.via.is_some() {
                             return Err(Error::forbidden(
-                                "The operation was not declared or selected by the person.",
+                                "Only a person can select a slot filler.",
                             ));
                         }
-                        storage.validate_designations(&who, &call.input, scope)?;
-                    }
-                    let selection = call
-                        .slot_selection
-                        .as_ref()
-                        .map(|selection| {
-                            if who.via.is_some() {
-                                return Err(Error::forbidden(
-                                    "Only a person can select a slot filler.",
-                                ));
-                            }
-                            storage.select_filler(&invocation.plugin, selection)
-                        })
-                        .transpose()?;
-                    if ancestry.len() >= 8 || ancestry.contains(&invocation.plugin) {
-                        return Err(Error::forbidden(
-                            "The coded operation would repeat or exceed call depth.",
-                        ));
-                    }
-                    let keyed = call.idempotency_key.is_some();
-                    let original = call
-                        .idempotency_key
-                        .take()
-                        .unwrap_or_else(|| Uuid::now_v7().to_string());
-                    if original.is_empty()
-                        || original.len() > 128
-                        || original.chars().any(char::is_control)
-                    {
-                        return Err(Error::invalid_input("Invalid idempotency key."));
-                    }
-                    let key = blake3::Hash::from_bytes(
-                        storage.hash(
-                            &serde_json::to_vec(&(
-                                &who,
-                                &invocation.plugin,
-                                &invocation.selector,
-                                &original,
-                            ))
-                            .map_err(internal)?,
-                        ),
-                    )
-                    .to_hex()
-                    .to_string();
-                    let (kind, operation) = invocation
-                        .selector
-                        .split_once('.')
-                        .expect("qualified selector");
-                    let kind = &storage.plugins[&invocation.plugin].kinds[kind];
-                    let target = invocation.item.map(|item| storage.row(item)).transpose()?;
+                        storage.select_filler(&invocation.plugin, selection)
+                    })
+                    .transpose()?;
+                if ancestry.len() >= 8 || ancestry.contains(&invocation.plugin) {
+                    return Err(Error::forbidden(
+                        "The coded operation would repeat or exceed call depth.",
+                    ));
+                }
+                let keyed = call.idempotency_key.is_some();
+                let original = call
+                    .idempotency_key
+                    .take()
+                    .unwrap_or_else(|| Uuid::now_v7().to_string());
+                if original.is_empty()
+                    || original.len() > 128
+                    || original.chars().any(char::is_control)
+                {
+                    return Err(Error::invalid_input("Invalid idempotency key."));
+                }
+                let key = blake3::Hash::from_bytes(
+                    storage.hash(
+                        &serde_json::to_vec(&(
+                            &who,
+                            &invocation.plugin,
+                            &invocation.selector,
+                            &original,
+                        ))
+                        .map_err(internal)?,
+                    ),
+                )
+                .to_hex()
+                .to_string();
+                let called = storage.target(&invocation.canonical)?;
+                if called.extension.is_none() {
+                    let row = invocation.item.map(|item| storage.row(item)).transpose()?;
                     storage.check_refusals(
-                        &invocation.plugin,
-                        kind,
-                        operation,
-                        target.map(|row| &row.fields),
+                        called.owner,
+                        called.definition,
+                        &called.operation.name,
+                        row.map(|row| &row.fields),
                         call.input.as_object().unwrap_or(&serde_json::Map::new()),
                         None,
                     )?;
-                    let endpoint = host.endpoint(storage, &invocation.plugin)?;
-                    if keyed {
-                        let actor_key = format!("coded-gesture:{}", who.account);
-                        let selected = selection
-                            .as_ref()
-                            .map(|grant| (&grant.slot, &grant.operation));
-                        let fingerprint =
-                            serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
-                        let receipt = storage
-                            .receipt(&actor_key, Some(&key), &fingerprint)?
-                            .expect("coded gesture key");
-                        if receipt.replay.is_none() {
-                            let tx = storage.db.transaction().map_err(internal)?;
-                            // Bind before delivery. Matching retries may still need to finish
-                            // effects whose own receipts are independent of this binding.
-                            receipt.store(&tx, &Value::Null, calternal_types::now_ms())?;
-                            tx.commit().map_err(internal)?;
-                        }
+                }
+                let endpoint = host.endpoint(storage, &invocation.plugin)?;
+                if keyed {
+                    let actor_key = format!("coded-gesture:{}", who.account);
+                    let selected = selection
+                        .as_ref()
+                        .map(|grant| (&grant.slot, &grant.operation));
+                    let fingerprint =
+                        serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
+                    let receipt = storage
+                        .receipt(&actor_key, Some(&key), &fingerprint)?
+                        .expect("coded gesture key");
+                    if receipt.replay.is_none() {
+                        let tx = storage.db.transaction().map_err(internal)?;
+                        // Bind before delivery. Matching retries may still need to finish
+                        // effects whose own receipts are independent of this binding.
+                        receipt.store(&tx, &Value::Null, calternal_types::now_ms())?;
+                        tx.commit().map_err(internal)?;
                     }
-                    Ok((invocation, endpoint, key, call.input, selection))
+                }
+                Ok(Dispatch::Code {
+                    invocation,
+                    endpoint,
+                    key,
+                    input: call.input,
+                    selection,
                 })
             })
-            .await
-            .map_err(internal)??;
+        })
+        .await
+        .map_err(internal)??;
+        let (invocation, endpoint, key, input, selection) = match ready {
+            Dispatch::Open(value) => return Ok(value),
+            Dispatch::Code {
+                invocation,
+                endpoint,
+                key,
+                input,
+                selection,
+            } => (invocation, endpoint, key, input, selection),
+        };
         let selected_operation = selection.as_ref().map(|grant| grant.operation.clone());
         if chain.session_item.is_none() {
             chain.session_item = invocation.item;

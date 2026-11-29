@@ -1,15 +1,14 @@
 //! Compile namespaced field, operation and presentation additions.
 
+mod runtime;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{InstallOptions, Kind, Plugin, Section, SidebarEntry, kind, list, secondary, sections};
 use crate::{
-    Change, Diagnostic, EvalContext, Field, FieldType, Fields, Operation, OperationForm,
-    OperationInput, Row, Value,
+    Diagnostic, Field, FieldType, Operation, OperationForm, Value,
     expr::{Node, NodeKind, Op},
     lines::{self, Site},
-    operation::typed_fields,
-    query::computed_values,
 };
 
 /// One plugin contribution, in manifest order.
@@ -85,140 +84,6 @@ pub struct SidebarExtension {
     /// New entries appended in this order.
     pub entries: Vec<SidebarEntry>,
     site: Site,
-}
-
-impl KindExtension {
-    /// Resolve a local added name to its flat storage key.
-    pub fn storage_key(&self, plugin: &str, name: &str) -> Option<String> {
-        self.fields
-            .contains_key(name)
-            .then(|| format!("{plugin}.{name}"))
-    }
-
-    /// Compute the extension's columns from an authorized item.
-    /// Returns the added computed values under their qualified names.
-    pub fn compute_fields(
-        &self,
-        plugin: &str,
-        owner: &str,
-        kind: &Kind,
-        row: Row<'_>,
-        context: &EvalContext<'_>,
-    ) -> Result<Fields, Diagnostic> {
-        self.verify_kind(&self.target, owner, kind)?;
-        let fields = self.scoped_fields(plugin, kind, row.fields)?;
-        let fields = computed_values(
-            fields,
-            row.metadata,
-            &self.fields,
-            &self.computed,
-            context,
-            &mut 50_000,
-        )?;
-        Ok(self
-            .computed
-            .iter()
-            .map(|key| (format!("{plugin}.{key}"), fields[key].clone()))
-            .collect())
-    }
-
-    /// Evaluate an extension operation on an already-authorized target.
-    /// Field updates use qualified keys. Code dispatch and open plans still
-    /// need the host's ordinary authorization, lookup and persistence checks.
-    pub fn plan_operation(
-        &self,
-        plugin: &str,
-        owner: &str,
-        kind: &Kind,
-        name: &str,
-        input: &OperationInput<'_>,
-        context: &EvalContext<'_>,
-    ) -> Result<Vec<Change>, Diagnostic> {
-        self.verify_kind(&self.target, owner, kind)?;
-        let operation = self
-            .operations
-            .get(name)
-            .ok_or_else(|| self.site.error("Name a declared extension operation"))?;
-        let row = input
-            .item
-            .ok_or_else(|| self.site.error("Supply the authorized item to extend"))?;
-        let stored = self.scoped_fields(plugin, kind, row.fields)?;
-        let fields = computed_values(
-            stored,
-            row.metadata,
-            &self.fields,
-            &self.computed,
-            context,
-            &mut 50_000,
-        )?;
-        let row = Row {
-            fields: &fields,
-            metadata: row.metadata,
-        };
-        crate::operation::plan_extension(
-            operation,
-            &self.fields,
-            plugin,
-            row,
-            input.fields,
-            context,
-        )
-    }
-
-    fn scoped_fields(
-        &self,
-        plugin: &str,
-        kind: &Kind,
-        values: &Fields,
-    ) -> Result<Fields, Diagnostic> {
-        let mut visible = typed_fields(&kind.fields, values, |_| self.site, true)?;
-        for (name, field) in &self.fields {
-            let key = format!("{plugin}.{name}");
-            let raw = values.get(&key).unwrap_or(&Value::Empty);
-            let value = match &field.field_type {
-                Some(ty) => crate::field::coerce(ty, raw, field.site)?,
-                None => Value::Empty,
-            };
-            visible.insert(name.clone(), value);
-        }
-        Ok(visible)
-    }
-
-    fn verify_kind(
-        &self,
-        selector: &KindSelector,
-        owner: &str,
-        kind: &Kind,
-    ) -> Result<(), Diagnostic> {
-        if !selector.matches(owner, kind) {
-            return Err(self
-                .site
-                .error("The extension does not match this visible kind"));
-        }
-        self.verify_presentation(kind)
-    }
-
-    fn verify_presentation(&self, kind: &Kind) -> Result<(), Diagnostic> {
-        for name in self
-            .row
-            .iter()
-            .chain(self.page.iter().flat_map(|page| &page.fields))
-        {
-            if !self.fields.contains_key(name) {
-                if kind.protected.contains(name) {
-                    return Err(self
-                        .site
-                        .error(format!("An extension cannot cover protected field {name}")));
-                }
-                if !kind.fields.contains_key(name) {
-                    return Err(self
-                        .site
-                        .error(format!("Unknown extension presentation field {name}")));
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn parse(entry: &Section<'_>) -> Result<Vec<Extension>, Diagnostic> {

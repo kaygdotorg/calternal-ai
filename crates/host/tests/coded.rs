@@ -569,3 +569,6 @@ mod runs;
 
 #[path = "coded/authority.rs"]
 mod authority;
+
+#[path = "coded/extensions.rs"]
+mod extensions;
