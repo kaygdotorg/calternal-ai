@@ -242,6 +242,8 @@ export interface OperationEvent {
   item: ItemId | null;
   /** Visible previous item data when available. */
   before?: unknown;
+  /** Effects need stable names when this invocation can be retried after a change. */
+  durable?: boolean;
   /** Host request identifier when available. */
   request?: string;
   /** Qualified operation resolved from the person's slot selection, when present. */
@@ -263,6 +265,12 @@ export interface RunHandle {
   stop(): Promise<void>;
 }
 
+/** Stable name for one logical effect. Required in durable change handlers and their nested calls. */
+export interface EffectOptions {
+  /** Use the same name on retry, independent of which branch or call ran before it. */
+  effectKey?: string;
+}
+
 /** Host calls and context available while handling one event. */
 export interface OperationsContext {
   /** Query visible items through the host. */
@@ -270,16 +278,16 @@ export interface OperationsContext {
   /** Read one item through the host. */
   read(item: ItemId): Promise<Item>;
   /** Commit or preview a list as one atomic effect. */
-  write(changes: readonly Change[], options?: { preview?: boolean }): Promise<WriteResult>;
+  write(changes: readonly Change[], options?: EffectOptions & { preview?: boolean }): Promise<WriteResult>;
   /** Get or set declared viewer state. */
   state: {
     /** Read the acting person's current value. */
     get(item: ItemId, key: string): Promise<unknown>;
     /** Store the acting person's value. */
-    set(item: ItemId, key: string, value: unknown): Promise<unknown>;
+    set(item: ItemId, key: string, value: unknown, options?: EffectOptions): Promise<unknown>;
   };
   /** Invoke a declared operation using its plugin.kind.operation identifier. */
-  call(operation: string, input: unknown): Promise<unknown>;
+  call(operation: string, input: unknown, options?: EffectOptions): Promise<unknown>;
   /** Start a declared program in the current session. The host needs an
    * operator-configured run service to admit the program. */
   run(program: string, options: { scope?: "session"; targets: readonly ItemId[] }): Promise<RunHandle>;

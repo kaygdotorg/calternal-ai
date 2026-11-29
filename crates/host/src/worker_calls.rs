@@ -36,6 +36,7 @@ impl InstalledCode {
 #[derive(Clone, Default)]
 pub(crate) struct Chain {
     pub(crate) plugins: Vec<String>,
+    pub(crate) durable: bool,
     pub(crate) request: Option<String>,
     pub(crate) session_item: Option<Uuid>,
     pub(crate) run: Option<crate::runs::RunScopeGrant>,
@@ -475,6 +476,7 @@ impl Host {
         chain.selection = selection;
         chain.plugins.push(invocation.plugin.clone());
         let request = chain.request.get_or_insert_with(|| key.clone()).clone();
+        let durable = chain.durable;
         self.deliver(
             endpoint,
             match &chain.run {
@@ -492,6 +494,7 @@ impl Host {
                 space,
                 event: Event {
                     kind: EventKind::Call,
+                    durable,
                     key,
                     item: invocation.item,
                     before: None,

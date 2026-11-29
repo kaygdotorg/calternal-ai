@@ -228,9 +228,9 @@ fn observer(root: &Path) {
             const item = await s.read(s.event.item!);
             const receipt = await s.write([{ add: { kind: "observer.observations", fields: {
                 title: [s.me.id, s.space.id, item.records.length, page.rows.length].join("/"), weight: 0.25
-            } } }]);
+            } } }], { effectKey: "observation" });
             const created = receipt.changes[0].id;
-            await s.state.set(created, "seen", true);
+            await s.state.set(created, "seen", true, { effectKey: "seen" });
             if (await s.state.get(created, "seen") !== true) throw Error("state not visible");
         });
         export const relay = on.call("observations.relay", async ({ chat }: { chat: string }, s) =>
@@ -728,7 +728,7 @@ async fn replay_retries_a_busy_observation_once() {
             const item = await s.read(s.event.item);
             const receipt = await s.write([{ add: { kind: "observer.observations", fields: {
                 title: String(item.records.length)
-            } } }]);
+            } } }], { effectKey: "observation" });
             if (item.records.length === 1) {
                 while (await s.state.get(receipt.changes[0].id, "seen") !== true) {
                     await new Promise(resolve => setTimeout(resolve, 100));

@@ -86,6 +86,7 @@ impl Host {
         let session = authority.installation.map(|id| self.restore_session(account, id)).transpose()?;
         let mut chain = Chain::default();
         chain.plugins = authority.ancestry;
+        chain.durable = true;
         chain.request = Some(authority.request.unwrap_or_else(|| key.clone()));
         chain.session = session;
         chain.run = authority.run;
@@ -122,6 +123,7 @@ impl Host {
                 space,
                 event: Event {
                     kind: EventKind::Change,
+                    durable: true,
                     key,
                     item: Some(item),
                     before,

@@ -79,6 +79,7 @@ fn delivery(
         space,
         event: Event {
             kind,
+            durable: false,
             key: key.into(),
             item: Some(item),
             before: None,
