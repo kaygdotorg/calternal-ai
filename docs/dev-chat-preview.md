@@ -22,9 +22,11 @@ first account exists. A code lasts 24 hours. If it expires before enrollment,
 restart the user service. Once enrolled, use **Sign in with a passkey**.
 The code file is removed on the next service start after enrollment.
 
-The first completed sign-in installs Chat, its Claude Code harness, Reading List and Tasks
-in the owner's personal space. Create a chat, choose **Claude Code** under
-**Ask an agent**, and send a message. The default provider echoes the message.
+The first completed sign-in installs Chat, Reading List and Tasks in the
+Owner's personal space. The harness is available for review through the
+[Owner approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations).
+After the Owner approves the harness, create a chat, choose **Claude Code**
+under **Ask an agent**, and send a message. The default provider echoes it.
 Reload or restart the user service and sign in again to check that the chat
 and passkey survive. Restart stops in-flight runs and clears their live logs.
 
@@ -116,7 +118,7 @@ done
 ```
 
 The 2.1.326 CLI tried `api.anthropic.com` with either credential. With the
-expired credential it also tried `platform.claude.com`. The production
+expired credential it also tried `platform.claude.com`. The run
 sandbox keeps its existing API-only allowlist. Until the host has a
 renewal policy, the operator must renew the sign-in outside the sandbox.
 
