@@ -399,6 +399,15 @@ A sample with exact values.
 "#,
     )
     .unwrap();
+    std::fs::create_dir(bundle.path().join("collections")).unwrap();
+    std::fs::write(
+        bundle.path().join("collections/all.md"),
+        "---\ncollection: all\ntitle: All\nformat: 1\nfrom: samples\ngroup: if(enabled != empty, enabled, word)\ntotals:\n  first: = 1\n  count\nviews:\n  table: date, word\n  board: enabled\n---\n",
+    ).unwrap();
+    std::fs::write(
+        bundle.path().join("collections/tagged.md"),
+        "---\ncollection: tagged\ntitle: Tagged\nformat: 1\nfrom: samples\ngroup: tags\nviews:\n  list: []\n---\n",
+    ).unwrap();
     f.host
         .install_local(f.owner, f.space, bundle.path(), false)
         .unwrap();
@@ -406,7 +415,7 @@ A sample with exact values.
         "exact.samples",
         json!({
             "exact":"9007199254740993","money":"12.50 EUR",
-            "nested":[["9007199254740993","0.125"]],"tags":["work/now"],
+            "nested":[["9007199254740993","0.125"]],"tags":["work/now","work"],
             "date":"2026-11-29", "floating":"2026-11-29T09:00:00",
             "instant":"2026-11-29T09:00:00-05:00","enabled":false,"word":"false",
         }),
@@ -425,12 +434,48 @@ A sample with exact values.
     assert_eq!(values["exact"], "9007199254740993");
     assert_eq!(values["money"], "12.5 EUR");
     assert_eq!(values["nested"], json!([["9007199254740993", "0.125"]]));
-    assert_eq!(values["tags"], json!(["work/now"]));
+    assert_eq!(values["tags"], json!(["work/now", "work"]));
     assert_eq!(values["date"], "2026-11-29");
     assert_eq!(values["floating"], "2026-11-29T09:00:00");
     assert_eq!(values["instant"], "2026-11-29T09:00:00-05:00");
     assert_eq!(values["enabled"], false);
     assert_eq!(values["word"], "false");
+    let tags = f.query(json!({"collection":"exact:collections/tagged","civil":civil}));
+    assert_eq!(tags["grouping"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        tags["rows"][0]["groupIds"],
+        json!([tags["grouping"][0]["id"], tags["grouping"][1]["id"]])
+    );
+    f.add("exact.samples", json!({"word":"false"}), "");
+    f.add("exact.samples", json!({}), "");
+    let query = f.query(json!({"collection":"exact:collections/all","civil":civil}));
+    let groups = query["grouping"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    let keys = groups
+        .iter()
+        .map(|group| group["key"].clone())
+        .collect::<Vec<_>>();
+    assert!(keys.contains(&json!({"type":"yes/no","value":false})));
+    assert!(keys.contains(&json!({"type":"text","value":"false"})));
+    assert!(keys.contains(&json!({"type":"empty","value":null})));
+    let row = query["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(
+        row["cells"]["table-1"],
+        json!({"c1":"2026-11-29","c2":"false"})
+    );
+    let lanes = &query["boards"][0]["lanes"];
+    assert_eq!(lanes[0]["count"], 1);
+    assert_eq!(lanes[1]["count"], 0);
+    assert_eq!(lanes[2]["count"], 2);
+    assert_eq!(lanes[2]["key"], Value::Null);
+    assert_eq!(row["laneIds"]["board-1"], lanes[0]["id"]);
+    assert_eq!(query["orderedTotals"][0]["id"], "first");
+    assert_eq!(query["orderedTotals"][1]["value"], "3");
 }
 
 #[test]

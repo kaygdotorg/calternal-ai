@@ -1,5 +1,6 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
-use super::{Budget, Clock, QueryInput};
+use super::{Budget, Clock, QueryInput, typed_projection};
+use crate::declarations::catalogue::surfaces;
 use crate::declarations::{
     self, Kind,
     catalogue::actions::{self, Target},
@@ -45,6 +46,38 @@ pub(super) fn page(
         limit,
         |selected| rows[selected.index].head.id,
     );
+    let grouping = typed_projection::groups(kind.compiled, collection, &result.groups, budget)?;
+    let ordered_totals = typed_projection::totals(
+        kind.compiled,
+        collection,
+        &result.totals,
+        Some((&result.named_totals, &result.named_total_errors)),
+        budget,
+    )?;
+    let mut boards = Vec::new();
+    let mut lane_ids = std::collections::BTreeMap::new();
+    for view in collection
+        .compiled_views
+        .iter()
+        .filter(|view| view.kind == "board")
+    {
+        let mut node = Vec::new();
+        let mut ids = std::collections::HashMap::new();
+        for lane in surfaces::lanes(view, Some(kind.compiled)) {
+            let count = result
+                .board_counts
+                .get(&view.id)
+                .and_then(|counts| counts.get(&lane.key))
+                .copied()
+                .unwrap_or(0);
+            let lane_node = lane.project(Some(count));
+            budget.json("lane", &lane_node)?;
+            ids.insert(lane.key, lane.id);
+            node.push(lane_node);
+        }
+        lane_ids.insert(view.id.as_str(), ids);
+        boards.push(json!({"id":view.id,"lanes":node}));
+    }
     let totals = list(result.totals, budget)?;
     let totals = if totals.as_array().is_some_and(Vec::is_empty) {
         Value::Object(Default::default())
@@ -95,6 +128,28 @@ pub(super) fn page(
                 };
                 row["records"] = Value::Array(record_views);
             }
+            let group_ids = Value::Array(
+                selected
+                    .groups
+                    .iter()
+                    .map(|key| Value::String(typed_projection::group_id(key)))
+                    .collect(),
+            );
+            budget.json("groupIds", &group_ids)?;
+            row["groupIds"] = group_ids;
+            row["cells"] = typed_projection::cells(collection, &selected.cells, budget)?;
+            let lane_ids = Value::Object(
+                selected
+                    .board_keys
+                    .iter()
+                    .filter_map(|(view, key)| {
+                        let lane = lane_ids.get(view.as_str())?.get(key)?;
+                        Some((view.clone(), Value::String(lane.clone())))
+                    })
+                    .collect(),
+            );
+            budget.json("laneIds", &lane_ids)?;
+            row["laneIds"] = lane_ids;
             if !selected.groups.is_empty() {
                 row["groups"] = list(selected.groups, budget)?;
             }
@@ -105,6 +160,9 @@ pub(super) fn page(
         ("rows".into(), Value::Array(rows)),
         ("totals".into(), totals),
         ("groups".into(), Value::Array(groups)),
+        ("grouping".into(), grouping),
+        ("orderedTotals".into(), ordered_totals),
+        ("boards".into(), Value::Array(boards)),
         ("namedTotals".into(), map(&result.named_totals, budget)?),
         ("cursor".into(), json!(page.next)),
     ]);

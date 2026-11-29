@@ -28,7 +28,7 @@ mod secondary;
 
 pub use collection::{
     BoardMove, Collection, CollectionView, ColumnSource, ShareSource, Sort, Source, Total,
-    ViewColumn,
+    TotalEntry, ViewColumn,
 };
 pub use kind::{Editability, ItemForm, Kind};
 pub use manifest::{Manifest, Program, Refusal};

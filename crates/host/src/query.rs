@@ -8,6 +8,7 @@ pub(crate) use clock::Civil;
 use clock::Clock;
 mod projection;
 mod search;
+mod typed_projection;
 
 #[cfg(test)]
 mod tests;

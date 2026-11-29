@@ -63,7 +63,7 @@ pub(super) fn collection(
         let availability = if supported { available() } else { unavailable("This collection view is unavailable.") };
         let mut node = json!({"id":view.id,"type":view.kind,"columns":columns,"availability":availability});
         if view.kind == "board" {
-            node["lanes"] = json!(lanes(view, source_kind));
+            node["lanes"] = json!(lanes(view, source_kind).iter().map(|lane| lane.project(None)).collect::<Vec<_>>());
         }
         node
     }).collect();
@@ -87,14 +87,42 @@ pub(super) fn collection(
         .collect();
     json!({"id":collection_id(owner, &collection.id),"title":collection.title,"icon":collection.icon,
         "sources":sources,"sort":sort,"views":views,"grouping":collection.group.is_some().then(|| json!({"type":"formula"})),
-        "totals":totals,"namedTotals":collection.named_total_order,
+        "totals":totals,"namedTotals":collection.named_total_ids().collect::<Vec<_>>(),
         "availability":if supported { available() } else { unavailable("This collection source is unavailable.") }})
 }
 
-fn lanes(
-    view: &calternal_format::CollectionView,
+/// One declaration-order lane. Its key and ID are shared by catalogue and row data.
+pub(crate) struct Lane<'a> {
+    /// ID scoped to the board view.
+    pub(crate) id: String,
+    /// Key evaluated using the board's declared field schema.
+    pub(crate) key: calternal_format::Value,
+    label: &'a str,
+    binding: Option<&'a calternal_format::BoardMove>,
+}
+
+impl Lane<'_> {
+    /// Project one lane with an optional count of matched rows.
+    pub(crate) fn project(&self, count: Option<usize>) -> Value {
+        let movement = self.binding.map(|binding| {
+            json!({"operation":binding.operation,"input":binding.input.as_ref().map(|name| json!({
+                "id":name,"value":super::super::as_json(&self.key)
+            }))})
+        });
+        let mut node = json!({"id":self.id,"label":self.label,
+            "key":super::super::as_json(&self.key),"move":movement});
+        if let Some(count) = count {
+            node["count"] = json!(count);
+        }
+        node
+    }
+}
+
+/// Resolve all declared lanes, including a separate lane for an optional empty key.
+pub(crate) fn lanes<'a>(
+    view: &'a calternal_format::CollectionView,
     kind: Option<&calternal_format::Kind>,
-) -> Vec<Value> {
+) -> Vec<Lane<'a>> {
     use calternal_format::Value as FormatValue;
     let [column] = view.columns.as_slice() else {
         return Vec::new();
@@ -127,13 +155,13 @@ fn lanes(
     keys.into_iter()
         .enumerate()
         .map(|(index, (key, label))| {
-            let move_binding = view.moves.iter().find(|binding| binding.key == key).map(|binding| {
-            json!({"operation":binding.operation,"input":binding.input.as_ref().map(|name| json!({
-                "id":name,"value":super::super::as_json(&key)
-            }))})
-        });
-            json!({"id":format!("lane-{}", index + 1),"label":label,
-            "key":super::super::as_json(&key),"move":move_binding})
+            let binding = view.moves.iter().find(|binding| binding.key == key);
+            Lane {
+                id: format!("lane-{}", index + 1),
+                key,
+                label,
+                binding,
+            }
         })
         .collect()
 }

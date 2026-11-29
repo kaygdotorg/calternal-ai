@@ -53,6 +53,15 @@ pub(super) mod bind;
 mod view;
 pub use view::{BoardMove, CollectionView, ColumnSource, ViewColumn};
 
+/// Position of one aggregate or named formula in the declared totals block.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TotalEntry {
+    /// Index into the collection's direct aggregates.
+    Aggregate(usize),
+    /// ID of a named result.
+    Named(String),
+}
+
 /// A compiled collection declaration.
 #[derive(Clone, Debug)]
 pub struct Collection {
@@ -74,12 +83,14 @@ pub struct Collection {
     pub sort: Vec<Sort>,
     /// Formula whose values form groups.
     pub group: Option<Expression>,
+    /// Proven schema of each group key, where the expression has one.
+    pub group_type: Option<crate::FieldType>,
     /// Aggregates over the overall list and each group.
     pub totals: Vec<Total>,
     /// Whole-kind header formulas keyed by their declared names.
     pub named_totals: BTreeMap<String, Field>,
     /// Named header totals in source order.
-    pub named_total_order: Vec<String>,
+    pub total_order: Vec<TotalEntry>,
     /// Collection-local computed columns.
     pub fields: BTreeMap<String, Field>,
     /// Expand occurrences in a date window.
@@ -94,6 +105,16 @@ pub struct Collection {
     pub(crate) computed: Vec<String>,
     pub(crate) totals_computed: Vec<String>,
     pub(crate) site: Site,
+}
+
+impl Collection {
+    /// Iterate named total IDs in their declared order.
+    pub fn named_total_ids(&self) -> impl Iterator<Item = &str> {
+        self.total_order.iter().filter_map(|entry| match entry {
+            TotalEntry::Named(name) => Some(name.as_str()),
+            TotalEntry::Aggregate(_) => None,
+        })
+    }
 }
 
 pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
@@ -113,9 +134,10 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
         condition: None,
         sort: Vec::new(),
         group: None,
+        group_type: None,
         totals: Vec::new(),
         named_totals: BTreeMap::new(),
-        named_total_order: Vec::new(),
+        total_order: Vec::new(),
         fields: BTreeMap::new(),
         expand_repeat: false,
         drop: None,
@@ -189,7 +211,7 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                         if result.named_totals.insert(name.into(), field).is_some() {
                             return Err(site.error("Name each collection total once"));
                         }
-                        result.named_total_order.push(name.into());
+                        result.total_order.push(TotalEntry::Named(name.into()));
                         continue;
                     }
                     let (total, field) = if value == "count" {
@@ -210,6 +232,9 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                             .site
                             .error("Write count, sum, min, max or average as a collection total"));
                     }
+                    result
+                        .total_order
+                        .push(TotalEntry::Aggregate(result.totals.len()));
                     result.totals.push(Total {
                         function: total.into(),
                         field,

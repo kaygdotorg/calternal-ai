@@ -23,7 +23,7 @@ pub use definition::{
     KindSelector, LineClaim, LineForm, Manifest, PageEntry, Plugin, PluginFile, ProfileNavigation,
     Program, ReadAudience, RecordSection, Refusal, RefusalCall, RefusalMatch, Rights, RowEntry,
     RowRole, ShareSource, Sidebar, SidebarDynamic, SidebarEntry, SidebarExtension, Slot, Sort,
-    Source, Total, ViewColumn, evaluate_refusals, parse_agent_rules, parse_plugin,
+    Source, Total, TotalEntry, ViewColumn, evaluate_refusals, parse_agent_rules, parse_plugin,
     parse_profile_navigation,
 };
 pub use expr::{

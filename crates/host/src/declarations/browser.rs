@@ -56,7 +56,7 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                         "from":from,"sort":sort,"views":views,"icon":collection.icon,
                         "grouped":collection.group.is_some(),
                         "totals":collection.totals.iter().map(|total| json!({"function":total.function,"field":total.field})).collect::<Vec<_>>(),
-                        "namedTotals":collection.named_total_order
+                        "namedTotals":collection.named_total_ids().collect::<Vec<_>>()
                     }),
                 ))
             })

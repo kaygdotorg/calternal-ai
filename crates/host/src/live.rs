@@ -161,6 +161,10 @@ enum ServerFrame {
         totals: Value,
         #[serde(skip_serializing_if = "Value::is_null")]
         groups: Value,
+        grouping: Value,
+        boards: Value,
+        #[serde(rename = "orderedTotals")]
+        ordered_totals: Value,
         #[serde(rename = "namedTotals", skip_serializing_if = "Value::is_null")]
         named_totals: Value,
         #[serde(rename = "namedTotalErrors", skip_serializing_if = "Value::is_null")]
@@ -414,6 +418,9 @@ async fn eval_subscription(
                 creation_applicability: std::mem::take(&mut value["creationApplicability"]),
                 totals: std::mem::take(&mut value["totals"]),
                 groups: std::mem::take(&mut value["groups"]),
+                grouping: std::mem::take(&mut value["grouping"]),
+                boards: std::mem::take(&mut value["boards"]),
+                ordered_totals: std::mem::take(&mut value["orderedTotals"]),
                 named_totals: std::mem::take(&mut value["namedTotals"]),
                 named_total_errors: value
                     .as_object_mut()

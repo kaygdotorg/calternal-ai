@@ -1,4 +1,5 @@
 mod calendar;
+mod views;
 pub use calendar::{CalendarOccurrence, CalendarSeries, expand_calendar_window};
 
 use std::{
@@ -42,6 +43,8 @@ pub struct QueryResult {
     pub matched: usize,
     /// Group membership and group totals.
     pub groups: Vec<QueryGroup>,
+    /// Board counts keyed by view and typed lane key, over all visible matches.
+    pub board_counts: BTreeMap<String, HashMap<Value, usize>>,
     /// Overall totals in collection declaration order.
     pub totals: Vec<Value>,
     /// One value for each whole-kind header formula.
@@ -57,6 +60,10 @@ pub struct QueryRow {
     pub index: usize,
     /// Computed columns for this row.
     pub computed: Fields,
+    /// All evaluated cells, keyed by view and scoped column ID.
+    pub cells: BTreeMap<String, Fields>,
+    /// Board lane keys by view ID.
+    pub board_keys: Fields,
     /// Distinct group keys for this row, in first occurrence order.
     pub groups: Vec<Value>,
 }
@@ -212,6 +219,17 @@ pub fn evaluate_query_bounded(
             })
         })
         .collect::<Result<_, Diagnostic>>()?;
+    let mut board_counts: BTreeMap<String, HashMap<Value, usize>> = BTreeMap::new();
+    for row in &matches {
+        for (view, key) in &row.views.boards {
+            charge_copy(view.len() + 64 + key.copy_bytes(), steps, collection.site)?;
+            *board_counts
+                .entry(view.clone())
+                .or_default()
+                .entry(key.clone())
+                .or_default() += 1;
+        }
+    }
     let matched = matches.len();
     let rows = matches
         .into_iter()
@@ -220,6 +238,8 @@ pub fn evaluate_query_bounded(
         .map(|row| QueryRow {
             index: row.index,
             computed: row.computed,
+            cells: row.views.cells,
+            board_keys: row.views.boards,
             groups: row.groups,
         })
         .collect();
@@ -246,6 +266,7 @@ pub fn evaluate_query_bounded(
         rows,
         matched,
         groups,
+        board_counts,
         totals,
         named_totals,
         named_total_errors,
@@ -342,6 +363,7 @@ fn prepare_row(
             None => Ok(Value::Bool(true)),
         })
         .collect::<Result<_, _>>()?;
+    let views = views::project(collection, row, &row_context, steps)?;
     let mut fields = fields;
     let mut computed = Fields::new();
     for field in kind.computed.iter().chain(&collection.computed) {
@@ -360,6 +382,7 @@ fn prepare_row(
         totals,
         groups,
         computed,
+        views,
     }))
 }
 
@@ -457,6 +480,7 @@ struct Matched {
     totals: Vec<Value>,
     groups: Vec<Value>,
     computed: Fields,
+    views: views::Values,
 }
 
 pub(crate) fn computed_values(

@@ -2,7 +2,7 @@
 
 pub(crate) mod actions;
 mod schema;
-mod surfaces;
+pub(crate) mod surfaces;
 
 use calternal_format::{self as format, PageEntry, RowRole};
 use calternal_types::Actor;
