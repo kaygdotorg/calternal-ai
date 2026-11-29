@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use uuid::Uuid;
 
 mod maintenance;
-pub(crate) use maintenance::Receipt;
+pub(crate) use maintenance::{Receipt, expire_receipts};
 
 pub(crate) const TRASH_MS: i64 = 30 * 86_400_000;
 /// Maximum indexed items and retained Trash entries in one space.
@@ -324,9 +324,10 @@ impl Space {
         &self,
         actor: &Actor,
         call: Call,
+        event: Option<&str>,
     ) -> Result<crate::write::PreparedWrite> {
         self.check_actor(actor)?;
-        crate::write::prepare(self, actor, decode(call.input)?, call.idempotency_key)
+        crate::write::prepare(self, actor, decode(call.input)?, call.idempotency_key, event)
     }
 
     pub(crate) fn write_call(
@@ -334,11 +335,11 @@ impl Space {
         actor: &Actor,
         call: Call,
     ) -> Result<crate::write::Written> {
-        let prepared = self.prepare_write(actor, call)?;
+        let prepared = self.prepare_write(actor, call, None)?;
         crate::write::write(self, actor, prepared, None)
     }
 
-    pub(crate) fn call(&mut self, actor: &Actor, call: Call) -> Result<Value> {
+    pub(crate) fn call(&mut self, actor: &Actor, call: Call, event: Option<&str>) -> Result<Value> {
         if call.call == "s.write" {
             return Ok(self.write_call(actor, call)?.value);
         }
@@ -357,7 +358,7 @@ impl Space {
             "s.query" => crate::query::query(self, actor, decode(call.input)?),
             "s.read" => crate::query::read(self, actor, decode(call.input)?),
             "s.state" => {
-                crate::query::state(self, actor, decode(call.input)?, call.idempotency_key)
+                crate::query::state(self, actor, decode(call.input)?, call.idempotency_key, event)
             }
             "index.rebuild" if actor.via.is_none() => {
                 self.rebuild()?;

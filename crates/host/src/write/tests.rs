@@ -24,6 +24,7 @@ fn records_keep_two_actors_in_ledger_order() {
                 preview: false,
             },
             None,
+            None,
         )?;
         write(space, actor, prepared, None).map(|written| written.value)
     };
@@ -129,6 +130,7 @@ fn perform_uses_the_planner_save_check_without_revalidating() {
                 changes: vec![serde_json::from_value(change).unwrap()],
                 preview: false,
             },
+            None,
             None,
         )?;
         write(space, &actor, prepared, None).map(|result| result.value)

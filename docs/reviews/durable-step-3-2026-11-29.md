@@ -9,7 +9,8 @@
 - Startup and the normal queue drain use the saved account, installation,
   run scope and ancestry. Revoked authority fails closed. A delivery can
   run twice. Named effect receipts keep its writes, state changes and nested
-  calls from repeating a committed effect. Six attempts use exponential
+  calls from repeating a committed effect. The pending delivery protects
+  those receipts from expiry. Six attempts use exponential
   back-off. A bounded ledger keeps the latest 128 failure records.
 - The record ledger has eight columns. Opening the nine-column preview
   shape removes its redundant column. The run ID and harness come from

@@ -243,12 +243,7 @@ impl Host {
         let tx = db.transaction().map_err(internal)?;
         let now = calternal_types::now_ms();
         let cutoff = now - self.retention_ms;
-        tx.execute(
-            "DELETE FROM receipts WHERE rowid IN
-                (SELECT rowid FROM receipts WHERE at<?1 ORDER BY at LIMIT 64)",
-            [cutoff],
-        )
-        .map_err(internal)?;
+        crate::space::expire_receipts(&tx, cutoff, 64)?;
         let due = crate::reactions::next_observation(&tx)?
             .or(crate::runs::recovery::pending_account(&tx)?);
         let expired = {

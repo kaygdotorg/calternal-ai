@@ -18,6 +18,14 @@ CREATE TABLE IF NOT EXISTS change_deliveries (
     due INTEGER NOT NULL, attempts INTEGER NOT NULL, data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS change_deliveries_due ON change_deliveries(due);
+CREATE TABLE IF NOT EXISTS change_receipt_pins (
+    event TEXT NOT NULL, actor TEXT NOT NULL, gesture BLOB NOT NULL,
+    PRIMARY KEY(event,actor,gesture)
+);
+CREATE INDEX IF NOT EXISTS change_receipts_by_gesture ON change_receipt_pins(actor,gesture);
+CREATE TRIGGER IF NOT EXISTS change_delivery_unpin AFTER DELETE ON change_deliveries BEGIN
+    DELETE FROM change_receipt_pins WHERE event=OLD.event;
+END;
 CREATE TABLE IF NOT EXISTS change_delivery_failures (
     seq INTEGER PRIMARY KEY, event TEXT NOT NULL, at INTEGER NOT NULL,
     attempts INTEGER NOT NULL, reason TEXT NOT NULL,

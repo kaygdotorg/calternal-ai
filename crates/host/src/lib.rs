@@ -216,7 +216,7 @@ impl Host {
                 "A run requires a host-owned session scope.",
             ));
         }
-        self.call_scoped(actor, id, call, None, None)
+        self.call_scoped(actor, id, call, &worker_calls::Chain::default())
     }
 
     fn call_scoped(
@@ -224,8 +224,7 @@ impl Host {
         actor: Actor,
         id: SpaceId,
         call: Call,
-        session: Option<&Session>,
-        run: Option<&runs::RunScopeGrant>,
+        chain: &worker_calls::Chain,
     ) -> Result<Value> {
         if call.slot_selection.is_some() {
             return Err(Error::forbidden(
@@ -239,16 +238,13 @@ impl Host {
             _ => None,
         };
         self.with_space(&actor, id, |space| {
-            let _admission = self.admit_session_blocking(session)?;
-            space.runs.admit(run)?;
+            let _admission = self.admit_session_blocking(chain.session.as_ref())?;
+            space.runs.admit(chain.run.as_ref())?;
             if call.call == "s.write" {
-                let mut chain = worker_calls::Chain::default();
-                chain.session = session.cloned();
-                chain.run = run.copied();
-                let (written, _) = space.write_observed(&actor, call, &chain)?;
+                let (written, _) = space.write_observed(&actor, call, chain)?;
                 return Ok(written.value);
             }
-            let output = space.call(&actor, call)?;
+            let output = space.call(&actor, call, chain.change_event.as_deref())?;
             if let Some(recipient) = recipient {
                 space.live.notify(recipient);
             }

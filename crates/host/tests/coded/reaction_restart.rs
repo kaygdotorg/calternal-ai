@@ -165,12 +165,17 @@ async fn killed_host_recovers_publication_and_unacknowledged_effects() {
 
         if phase == "handled" {
             ledger(root, f.space)
-                .execute_batch("DROP TRIGGER withhold_ack; UPDATE change_deliveries SET due=0;")
+                .execute_batch(
+                    "DROP TRIGGER withhold_ack;
+                     UPDATE change_deliveries SET due=0;
+                     UPDATE receipts SET at=0;",
+                )
                 .unwrap();
         }
         let mut restarted = Process::spawn(&f, "restart");
         restarted.wait_for(|| count("change_deliveries") == 0).await;
         assert_eq!(count("head"), 3, "{phase}");
+        assert_eq!(count("change_receipt_pins"), 0, "{phase}");
         drop(restarted);
 
         let rows = f

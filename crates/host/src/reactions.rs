@@ -269,7 +269,7 @@ impl Space {
         call: crate::Call,
         chain: &Chain,
     ) -> Result<(crate::write::Written, bool)> {
-        let write = self.prepare_write(actor, call)?;
+        let write = self.prepare_write(actor, call, chain.change_event.as_deref())?;
         let observations = Observations::new(self, actor, chain);
         let observed = observations.is_some();
         let written = crate::write::write(self, actor, write, observations)?;

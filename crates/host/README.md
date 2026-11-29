@@ -135,6 +135,8 @@ latest 128 failure records with the event key, attempt count and reason.
 A handler can run twice after a host stops. Give each write, state setter
 and nested operation in a change handler or its nested calls a stable
 `effectKey`. Keep the same name and input when retrying the same effect.
+Pending deliveries retain their effect receipts until acknowledgment
+or terminal failure, even after the normal request retention window.
 The host checks current account, installation, plugin and run authority.
 Work whose authority has ended can reach the failure record.
 

@@ -36,7 +36,8 @@ impl InstalledCode {
 #[derive(Clone, Default)]
 pub(crate) struct Chain {
     pub(crate) plugins: Vec<String>,
-    pub(crate) durable: bool,
+    /// Event that keeps receipts alive until its acknowledgment.
+    pub(crate) change_event: Option<String>,
     pub(crate) request: Option<String>,
     pub(crate) session_item: Option<Uuid>,
     pub(crate) run: Option<crate::runs::RunScopeGrant>,
@@ -342,15 +343,7 @@ impl Host {
                 }
                 "s.declarations" | "s.query" | "s.read" | "s.write" | "s.state" | "s.me"
                 | "s.space" | "s.refusals.set" | "index.rebuild" => {
-                    tokio::task::spawn_blocking(move || {
-                        self.call_scoped(
-                            actor,
-                            space,
-                            call,
-                            chain.session.as_ref(),
-                            chain.run.as_ref(),
-                        )
-                    })
+                    tokio::task::spawn_blocking(move || self.call_scoped(actor, space, call, &chain))
                     .await
                     .map_err(internal)?
                 }
@@ -376,6 +369,7 @@ impl Host {
         let scope = run.map(|grant| grant.item);
         let ancestry = chain.plugins.clone();
         let session = chain.session.clone();
+        let change_event = chain.change_event.clone();
         let (invocation, endpoint, key, input, selection) =
             tokio::task::spawn_blocking(move || {
                 host.with_space(&who, space, |storage| {
@@ -485,7 +479,7 @@ impl Host {
                         let fingerprint =
                             serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
                         let receipt = storage
-                            .receipt(&actor_key, Some(&key), &fingerprint)?
+                            .receipt_for_effect(&actor_key, Some(&key), &fingerprint, change_event.as_deref())?
                             .expect("coded gesture key");
                         if receipt.replay.is_none() {
                             let tx = storage.db.transaction().map_err(internal)?;
@@ -507,7 +501,7 @@ impl Host {
         chain.selection = selection;
         chain.plugins.push(invocation.plugin.clone());
         let request = chain.request.get_or_insert_with(|| key.clone()).clone();
-        let durable = chain.durable;
+        let durable = chain.change_event.is_some();
         self.deliver(
             endpoint,
             match &chain.run {

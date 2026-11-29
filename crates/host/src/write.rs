@@ -104,6 +104,7 @@ pub(crate) fn prepare(
     actor: &Actor,
     input: Write,
     key: Option<String>,
+    event: Option<&str>,
 ) -> Result<PreparedWrite> {
     if input.changes.is_empty() || input.changes.len() > 1_000 {
         return Err(Error::invalid_input(
@@ -118,7 +119,7 @@ pub(crate) fn prepare(
     let receipt = if input.preview {
         None
     } else {
-        space.receipt(&format!("write:{identity}"), key.as_deref(), &encoded)?
+        space.receipt_for_effect(&format!("write:{identity}"), key.as_deref(), &encoded, event)?
     };
     Ok(PreparedWrite {
         input,

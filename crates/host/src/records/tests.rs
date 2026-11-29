@@ -41,7 +41,7 @@ impl Fixture {
             input: json!({"changes":[{"op":"add","kind":"calternal-chat.chats","fields":{"title":title}}]}),
             idempotency_key: None,
             slot_selection: None,
-        }).unwrap();
+        }, None).unwrap();
         let item = serde_json::from_value(value["changes"][0]["id"].clone()).unwrap();
         self.space.row(item).unwrap().head.clone()
     }
@@ -176,7 +176,7 @@ fn a_sealed_append_without_preparation_cannot_promote_a_retry() {
         input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":equivalent_body}}]}),
         idempotency_key: Some(GESTURE.into()),
         slot_selection: None,
-    }).unwrap_err();
+    }, None).unwrap_err();
     assert_eq!(error.code, calternal_types::ErrorCode::Conflict);
     f.verify_outside(&head);
 }
@@ -274,7 +274,7 @@ fn account_label_uses_the_visible_directory_name() {
         input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":MESSAGE}}]}),
         idempotency_key: None,
         slot_selection: None,
-    }).unwrap();
+    }, None).unwrap();
     let mut f = f.reopen();
     f.space.owner_display = Some((f.actor.account, "Current name".into()));
     let head = &f.space.row(head.id).unwrap().head;
@@ -481,7 +481,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
                     input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":MESSAGE}}]}),
                     idempotency_key: Some(GESTURE.into()),
                     slot_selection: None,
-                }).unwrap();
+                }, None).unwrap();
                 assert_eq!(f.space.records(head.id).unwrap().len(), 1);
             }
             "outside" => {
@@ -522,7 +522,7 @@ fn linked_prompt_reads_and_verifies_only_its_record() {
             input: json!({"changes":[{"op":"append record","item":item.id,"record":{"body":text}}]}),
             idempotency_key: None,
             slot_selection: None,
-        }).unwrap();
+        }, None).unwrap();
     }
     let head = &f.space.row(item.id).unwrap().head;
     let records = f.space.records(item.id).unwrap();

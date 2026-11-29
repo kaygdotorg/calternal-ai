@@ -109,7 +109,7 @@ impl Host {
             .transpose()?;
         let mut chain = Chain::default();
         chain.plugins = authority.ancestry;
-        chain.durable = true;
+        chain.change_event = Some(key.clone());
         chain.request = Some(authority.request.unwrap_or_else(|| key.clone()));
         chain.session = session;
         chain.run = authority.run;

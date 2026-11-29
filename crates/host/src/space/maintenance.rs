@@ -23,13 +23,7 @@ impl Space {
         }
         let tx = self.db.transaction().map_err(internal)?;
         let cutoff = now - self.retention_ms;
-        let receipts = tx
-            .execute(
-                "DELETE FROM receipts WHERE rowid IN
-              (SELECT rowid FROM receipts WHERE at<?1 ORDER BY at LIMIT ?2)",
-                params![cutoff, MAINTENANCE_BATCH as i64],
-            )
-            .map_err(internal)?;
+        let receipts = expire_receipts(&tx, cutoff, MAINTENANCE_BATCH)?;
         let entries = {
             let mut stmt = tx
                 .prepare_cached("SELECT item FROM trash WHERE until<=?1 ORDER BY until LIMIT ?2")
@@ -74,6 +68,27 @@ impl Space {
         key: Option<&str>,
         input: &[u8],
     ) -> Result<Option<Receipt>> {
+        self.receipt_for_effect(actor, key, input, None)
+    }
+
+    /// Load a receipt in the normal retention window or pinned by this pending delivery.
+    pub(crate) fn receipt_for_effect(
+        &self,
+        actor: &str,
+        key: Option<&str>,
+        input: &[u8],
+        event: Option<&str>,
+    ) -> Result<Option<Receipt>> {
+        if let Some(event) = event {
+            let pending: bool = self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM change_deliveries WHERE event=?1)",
+                [event],
+                |row| row.get(0),
+            ).map_err(internal)?;
+            if !pending {
+                return Err(Error::conflict("The change delivery has ended."));
+            }
+        }
         let Some(key) = key else {
             return Ok(None);
         };
@@ -88,8 +103,11 @@ impl Space {
         let existing: Option<(Vec<u8>, String)> = self
             .db
             .query_row(
-                "SELECT fingerprint,result FROM receipts WHERE actor=?1 AND gesture=?2 AND at>=?3",
-                params![actor, &proof.gesture[..], cutoff],
+                "SELECT fingerprint,result FROM receipts WHERE actor=?1 AND gesture=?2 AND
+                (at>=?3 OR (?4 IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM change_receipt_pins WHERE event=?4 AND actor=?1 AND gesture=?2
+                )))",
+                params![actor, &proof.gesture[..], cutoff, event],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
@@ -106,6 +124,7 @@ impl Space {
             proof,
             cutoff,
             replay,
+            event: event.map(str::to_owned),
         }))
     }
 }
@@ -115,6 +134,8 @@ pub(crate) struct Receipt {
     pub(crate) actor: String,
     pub(crate) proof: ReceiptProof,
     cutoff: i64,
+    #[serde(default)]
+    event: Option<String>,
     pub(crate) replay: Option<Value>,
 }
 
@@ -164,8 +185,35 @@ impl Receipt {
         if written != 1 {
             return Err(Error::request_reused());
         }
+        if let Some(event) = &self.event {
+            tx.execute(
+                "INSERT INTO change_receipt_pins VALUES (?1,?2,?3)",
+                params![event, self.actor, &self.proof.gesture[..]],
+            ).map_err(internal)?;
+        }
         Ok(())
     }
+}
+
+/// Prune expired receipts except proofs owed to pending change deliveries.
+pub(crate) fn expire_receipts(db: &Connection, cutoff: i64, batch: usize) -> Result<usize> {
+    let pins: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='change_receipt_pins')",
+        [],
+        |row| row.get(0),
+    ).map_err(internal)?;
+    let sql = if pins {
+        "DELETE FROM receipts WHERE rowid IN (
+            SELECT rowid FROM receipts WHERE at<?1 AND NOT EXISTS (
+                SELECT 1 FROM change_receipt_pins p WHERE p.actor=receipts.actor AND p.gesture=receipts.gesture
+            ) ORDER BY at LIMIT ?2
+        )"
+    } else {
+        "DELETE FROM receipts WHERE rowid IN (
+            SELECT rowid FROM receipts WHERE at<?1 ORDER BY at LIMIT ?2
+        )"
+    };
+    db.execute(sql, params![cutoff, batch as i64]).map_err(internal)
 }
 
 /// Check the constant-time ledger counter before storing another retry receipt.
