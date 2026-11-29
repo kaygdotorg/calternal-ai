@@ -26,7 +26,7 @@ together:
 row: title, first date, priority
 search: title, tags, body
 operations:
-  add: title, scheduled, due, priority, tags
+  add: title, scheduled, due, priority, tags, repeat, repeat from
   change
   done: set status = "done", set completed = now(), when is open, swipe, primary
   won't do: set status = "cancelled", when is open, menu

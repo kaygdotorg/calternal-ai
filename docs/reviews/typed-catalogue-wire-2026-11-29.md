@@ -104,3 +104,42 @@ Remove the legacy row and record `fields`, row `computed` and row
 `state` projections after the browser reads the typed fields. Stop
 accepting JSON numbers for a typed Number input once old callers send
 decimal strings.
+
+## Actions
+
+Each action uses a qualified ID, declared presentation, ordered inputs
+and an invocation binding. A `write` action below goes through
+`s.write` and uses the `perform` change. A state action uses
+`s.state` with `op: "perform"`. A coded action uses the existing exact
+coded call envelope, with the operation ID in `call`. A built-in
+edit's `loaded` base comes from the detail already loaded by the form.
+`required` means omission is a conflict.
+
+```json
+{
+  "id":"calternal-tasks.tasks.done",
+  "label":"done",
+  "icon":null,
+  "placements":["swipe","primary"],
+  "scope":"item",
+  "inputs":[],
+  "invocation":{
+    "transport":"s.write",
+    "route":"perform",
+    "operation":"calternal-tasks.tasks.done",
+    "kind":null,
+    "item":"item",
+    "record":null,
+    "body":null,
+    "base":"none",
+    "writable":["status","completed"]
+  },
+  "availability":{"status":"available"}
+}
+```
+
+Use `creationApplicability` on a query page and `applicability` on
+a row to decide whether to present an action. For example, a completed
+task can return `{"calternal-tasks.tasks.done":{"allowed":false}}`.
+Dispatch checks the current data again. The original row `when` is
+temporary for the old browser.

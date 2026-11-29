@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
+    if actor.via.is_some() {
+        return json!({"catalogue":super::catalogue::project(space, actor)});
+    }
     let mut plugins = BTreeMap::new();
     for (id, plugin) in &space.plugins {
         let kinds: Map<_, _> = plugin

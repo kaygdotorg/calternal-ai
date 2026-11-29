@@ -156,6 +156,8 @@ enum ServerFrame {
     Rows {
         sub: String,
         rows: Value,
+        #[serde(rename = "creationApplicability")]
+        creation_applicability: Value,
         totals: Value,
         #[serde(skip_serializing_if = "Value::is_null")]
         groups: Value,
@@ -209,6 +211,7 @@ struct RowMetadata {
     computed: Value,
     state: Value,
     when: Value,
+    applicability: Value,
     values: Value,
     #[serde(rename = "computedValues")]
     computed_values: Value,
@@ -408,6 +411,7 @@ async fn eval_subscription(
             let frame = ServerFrame::Rows {
                 sub: sub_id.to_owned(),
                 rows: std::mem::take(&mut value["rows"]),
+                creation_applicability: std::mem::take(&mut value["creationApplicability"]),
                 totals: std::mem::take(&mut value["totals"]),
                 groups: std::mem::take(&mut value["groups"]),
                 named_totals: std::mem::take(&mut value["namedTotals"]),
@@ -446,6 +450,7 @@ async fn eval_subscription(
                 computed: std::mem::take(&mut value["computed"]),
                 state: std::mem::take(&mut value["state"]),
                 when: std::mem::take(&mut value["when"]),
+                applicability: std::mem::take(&mut value["applicability"]),
                 values: std::mem::take(&mut value["values"]),
                 computed_values: std::mem::take(&mut value["computedValues"]),
                 state_values: std::mem::take(&mut value["stateValues"]),

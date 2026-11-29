@@ -1,5 +1,6 @@
 //! Serialize authorized format nodes for revision 11 clients.
 
+pub(crate) mod actions;
 mod schema;
 mod surfaces;
 
@@ -104,11 +105,29 @@ fn project_kind(space: &Space, actor: &Actor, owner: &str, kind: &format::Kind) 
     let operations: Vec<_> = kind
         .ordered_operations()
         .filter(|operation| operation_visible(operation))
-        .map(|operation| operation_node(space, owner, &id, operation))
+        .map(|operation| {
+            actions::action(
+                owner,
+                &id,
+                kind,
+                operation,
+                space.code.contains_key(owner),
+                visible,
+            )
+        })
         .chain(
             kind.implicit_operations()
                 .filter(|_| shell_visible(actor, owner))
-                .map(|operation| operation_node(space, owner, &id, &operation)),
+                .map(|operation| {
+                    actions::action(
+                        owner,
+                        &id,
+                        kind,
+                        &operation,
+                        space.code.contains_key(owner),
+                        visible,
+                    )
+                }),
         )
         .collect();
     json!({
@@ -117,22 +136,6 @@ fn project_kind(space: &Space, actor: &Actor, owner: &str, kind: &format::Kind) 
         "row":row,"page":page,"protected":kind.protected.iter().filter(|name| field_visible(name)).collect::<Vec<_>>(),
         "search":kind.search.iter().filter(|name| field_visible(name)).collect::<Vec<_>>(),
         "readPosition":kind.read_position,"operations":operations
-    })
-}
-
-fn operation_node(space: &Space, owner: &str, kind: &str, operation: &format::Operation) -> Value {
-    let available = if operation.is_coded() && !space.code.contains_key(owner) {
-        unavailable("The operation has no installed code.")
-    } else {
-        available()
-    };
-    let inputs: Vec<_> = operation
-        .ordered_inputs()
-        .map(|(id, entry)| schema::field(owner, id, entry, entry.field_type.as_ref()))
-        .collect();
-    json!({
-        "id":format!("{kind}.{}", operation.name),"label":operation.label.as_deref().unwrap_or(&operation.name),
-        "icon":operation.icon,"placements":operation.placements,"inputs":inputs,"availability":available
     })
 }
 

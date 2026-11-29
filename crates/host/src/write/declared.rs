@@ -72,6 +72,8 @@ pub(super) fn perform(
     input: &Fields,
     base: Option<u64>,
 ) -> Result<()> {
+    let prefix = format!("{}.", kind.id);
+    let name = name.strip_prefix(&prefix).unwrap_or(name);
     let patch = plan(kind, &item.row, name, input)?;
     check_base(kind, item, base, |key| patch.contains_key(key))?;
     let original =
@@ -112,29 +114,8 @@ pub(super) fn perform(
 // Typed coercion already checked the schema. These checks cover the narrower
 // representation that this host can round-trip through its item index.
 fn fits_host(field: &format::FieldType, value: &format::Value) -> bool {
-    use format::{FieldType as T, Value as V};
-    match (field, value) {
-        (T::Person | T::Time | T::Anchor, _) => {
-            declarations::accepts(field, &declarations::as_json(value))
-        }
-        (T::Number(units), _) => units.is_empty(),
-        (T::List(inner), V::List(values)) => values
-            .iter()
-            .all(|value| *value != V::Empty && fits_host(inner, value)),
-        (
-            T::Bool
-            | T::Text
-            | T::LongText
-            | T::Link(_)
-            | T::Date
-            | T::When
-            | T::Url
-            | T::Repeat
-            | T::Choice(_),
-            _,
-        ) => true,
-        _ => false,
-    }
+    let value = declarations::wire::encode(Some(field), value);
+    declarations::accepts(field, &value)
 }
 
 pub(super) fn update(

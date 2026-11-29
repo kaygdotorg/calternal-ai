@@ -432,3 +432,70 @@ A sample with exact values.
     assert_eq!(values["enabled"], false);
     assert_eq!(values["word"], "false");
 }
+
+#[test]
+fn checked_actions_keep_empty_creation_and_use_declared_targets() {
+    let f = Fixture::new();
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join("kinds")).unwrap();
+    std::fs::write(
+        bundle.path().join("plugin.md"),
+        "---\nplugin: empty-form\nname: Empty Form\nversion: 1.0.0\nformat: 1\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.path().join("kinds/cards.md"),
+        "---\nkind: cards\nname: Card\nformat: 1\nfolder: Cards\neditable: operations\nfields:\n  label: text\noperations:\n  add: []\n---\nA card with an empty creation form.\n",
+    )
+    .unwrap();
+    f.host
+        .install_local(f.owner, f.space, bundle.path(), false)
+        .unwrap();
+    let reply = f.call("s.declarations", Value::Null, None).unwrap();
+    let plugins = reply["catalogue"]["plugins"].as_array().unwrap();
+    let plugin = plugins
+        .iter()
+        .find(|node| node["id"] == "empty-form")
+        .unwrap();
+    let add = &plugin["kinds"][0]["operations"][0];
+    assert_eq!(add["inputs"], json!([]));
+    assert_eq!(add["invocation"]["writable"], json!([]));
+    let empty = f.query(json!({"from":"empty-form.cards"}));
+    assert_eq!(
+        empty["creationApplicability"]["empty-form.cards.add"]["allowed"],
+        true
+    );
+    let refused = f
+        .call(
+            "s.write",
+            json!({"changes":[{
+                "op":"add","kind":"empty-form.cards","fields":{"label":"An undeclared input"}
+            }]}),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Forbidden);
+    f.add("empty-form.cards", json!({}), "");
+    let task = f.add(TASK, json!({"title":"Finish from the typed action"}), "");
+    let row = f.read(&task);
+    assert_eq!(
+        row["applicability"]["calternal-tasks.tasks.done"]["allowed"],
+        true
+    );
+    f.write(json!({"op":"perform","item":task,"operation":"calternal-tasks.tasks.done","fields":{},"base":row["version"]}));
+    let done = f.read(&task);
+    assert_eq!(done["values"]["status"], "done");
+    assert!(done["values"]["completed"].is_string());
+    assert_eq!(
+        done["applicability"]["calternal-tasks.tasks.done"]["allowed"],
+        false
+    );
+    let chat = f.add("calternal-chat.chats", json!({"title":"Checked state"}), "");
+    let request =
+        json!({"op":"perform","item":chat,"operation":"calternal-chat.chats.pin","fields":{}});
+    assert_eq!(
+        f.call("s.state", request.clone(), None).unwrap()["value"],
+        true
+    );
+    assert!(f.call("s.state", request, None).is_err());
+}

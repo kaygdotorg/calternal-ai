@@ -1,6 +1,10 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
 use super::{Budget, Clock, QueryInput};
-use crate::declarations::{self, Kind, wire};
+use crate::declarations::{
+    self, Kind,
+    catalogue::actions::{self, Target},
+    wire,
+};
 use crate::records::Record;
 use crate::space::{Row, Space};
 use calternal_format as format;
@@ -207,6 +211,14 @@ pub(super) fn row(
     result["stateValues"] = state_values;
     result["computed"] = computed;
     result["state"] = Value::Object(state);
+    result["applicability"] = actions::applicability(
+        kind.id,
+        kind.compiled,
+        Target::Item,
+        &when,
+        input.can_write,
+        input.has_code,
+    );
     result["when"] = json!(when);
     Ok(result)
 }
