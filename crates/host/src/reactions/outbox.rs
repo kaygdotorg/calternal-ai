@@ -68,6 +68,25 @@ impl Batch {
     }
 }
 
+/// Count both previous queue tables without reading or altering their payloads.
+pub(crate) fn previous_outbox_rows(db: &Connection) -> Result<i64> {
+    let mut count = 0;
+    for (table, query) in [
+        ("pending_observations", "SELECT count(*) FROM pending_observations"),
+        ("prepared_observations", "SELECT count(*) FROM prepared_observations"),
+    ] {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+            [table],
+            |row| row.get(0),
+        ).map_err(internal)?;
+        if exists {
+            count += db.query_row(query, [], |row| row.get::<_, i64>(0)).map_err(internal)?;
+        }
+    }
+    Ok(count)
+}
+
 /// Find the account of one ready delivery without opening item files or workers.
 pub(crate) fn next_observation(db: &Connection) -> Result<Option<AccountId>> {
     let exists: bool = db

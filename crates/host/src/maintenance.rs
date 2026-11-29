@@ -33,6 +33,48 @@ pub(crate) struct Resident {
 }
 
 impl Host {
+    /// Refuse to serve if any space has undelivered rows in the previous outbox.
+    /// Reads each existing private ledger once without changing its contents.
+    pub fn check_outbox_rollout(&self) -> Result<()> {
+        let state = self.root.join("state");
+        let metadata = match fs::symlink_metadata(&state) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(internal(error)),
+        };
+        let root = fs::symlink_metadata(&self.root).map_err(internal)?;
+        checked_directory(&root, root.uid())?;
+        checked_directory(&metadata, root.uid())?;
+        let base = Folder::open_existing(&self.root).map_err(internal)?;
+        let state_dir = existing_child(&base, &state, "state", root.uid())?;
+        let mut rows = 0_i64;
+        for entry in fs::read_dir(&state).map_err(internal)? {
+            let entry = entry.map_err(internal)?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Ok(id) = name.parse::<SpaceId>() else { continue };
+            if name != id.to_string() {
+                continue;
+            }
+            let private = entry.path();
+            let folder = existing_child(&state_dir, &private, name, root.uid())?;
+            if !check_private_ledger(&folder, root.uid())? {
+                continue;
+            }
+            let db = Connection::open_with_flags(
+                private.join("ledger.sqlite3"),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            ).map_err(internal)?;
+            rows += crate::reactions::previous_outbox_rows(&db)?;
+        }
+        if rows != 0 {
+            return Err(Error::conflict(format!(
+                "The previous change queue has {rows} rows. Start the previous release and resolve its pending changes until the queue is empty, then restart this release."
+            )));
+        }
+        Ok(())
+    }
+
     /// Start one maintenance loop for a serving host. Each tick uses one
     /// blocking job for indexed expiry and idle slot reclamation. The
     /// loop drops its host reference between ticks to allow shutdown.
@@ -219,12 +261,8 @@ impl Host {
         let base = Folder::open_existing(&self.root).map_err(internal)?;
         let folder = existing_child(&base, &state, "state", root.uid())?;
         let folder = existing_child(&folder, &private, &name, root.uid())?;
-        let ledger = folder.open_file("ledger.sqlite3").map_err(internal)?;
-        let metadata = ledger.metadata().map_err(internal)?;
-        if metadata.uid() != root.uid() || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
-            return Err(Error::forbidden(
-                "The dormant ledger must be private to the host.",
-            ));
+        if !check_private_ledger(&folder, root.uid())? {
+            return Ok(None);
         }
         let private_handle = fs::File::open(&private).map_err(internal)?;
         let _guard = DataLock::acquire_at(&private_handle, &private).map_err(internal)?;
@@ -279,6 +317,19 @@ impl Host {
     }
 }
 
+fn check_private_ledger(folder: &Folder, owner: u32) -> Result<bool> {
+    let ledger = match folder.open_file("ledger.sqlite3") {
+        Ok(ledger) => ledger,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(internal(error)),
+    };
+    let metadata = ledger.metadata().map_err(internal)?;
+    if metadata.uid() != owner || metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
+        return Err(Error::forbidden("The space ledger must be private to the host."));
+    }
+    Ok(true)
+}
+
 fn checked_directory(metadata: &fs::Metadata, owner: u32) -> Result<()> {
     if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o022 != 0 {
         return Err(Error::forbidden(
@@ -300,6 +351,31 @@ mod tests {
     use calternal_auth::{Auth, AuthConfig};
     use calternal_types::Actor;
     use serde_json::Value;
+
+    #[test]
+    fn rollout_requires_both_previous_queue_tables_to_be_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = Auth::open(
+            &root.path().join("auth"),
+            AuthConfig::new("http://localhost").unwrap(),
+        ).unwrap();
+        let host = Host::new(root.path().into(), auth, 7).unwrap();
+        host.check_outbox_rollout().unwrap();
+        let space = SpaceId::new();
+        let storage = Space::open(root.path(), space, 86_400_000).unwrap();
+        storage.db.execute_batch(
+            "CREATE TABLE pending_observations (data TEXT);
+             CREATE TABLE prepared_observations (data TEXT);
+             INSERT INTO pending_observations VALUES ('one'),('two');
+             INSERT INTO prepared_observations VALUES ('three');",
+        ).unwrap();
+        let error = host.check_outbox_rollout().unwrap_err();
+        assert!(error.message.contains("has 3 rows"));
+        assert!(error.message.contains("Start the previous release"));
+        assert_eq!(crate::reactions::previous_outbox_rows(&storage.db).unwrap(), 3);
+        storage.db.execute_batch("DELETE FROM pending_observations; DELETE FROM prepared_observations;").unwrap();
+        host.check_outbox_rollout().unwrap();
+    }
 
     #[tokio::test]
     async fn dormant_receipts_expire_and_live_or_held_slots_stay_unique() {

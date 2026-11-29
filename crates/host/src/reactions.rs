@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use outbox::{OUTBOX_BYTES, OUTBOX_EVENTS};
-pub(crate) use outbox::{SCHEMA, next_observation};
+pub(crate) use outbox::{SCHEMA, next_observation, previous_outbox_rows};
 
 // A qualified kind is the default selector. Prefix a collection with
 // collection: if it shares a name with a kind.

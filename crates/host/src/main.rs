@@ -106,7 +106,10 @@ impl RunningEngine {
 }
 
 async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<RunningEngine>)> {
-    let host = Arc::new(host);
+    let host = tokio::task::spawn_blocking(move || {
+        host.check_outbox_rollout().map_err(|error| error.message)?;
+        Ok::<_, String>(Arc::new(host))
+    }).await??;
     let [real_image, account, space, program, credential] = [
         "CALTERNAL_REAL_RUN_IMAGE",
         "CALTERNAL_RUN_SIGN_IN_ACCOUNT",

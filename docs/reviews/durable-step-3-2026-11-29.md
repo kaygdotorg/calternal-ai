@@ -21,11 +21,15 @@
   It appends the notice and outcome in the same ledger transaction. A deleted
   or externally changed chat can prevent the notice. The stored outcome
   records that condition.
-- A browser sends one `idempotency_key` with the qualified composer call,
-  exact input and exact slot selection. It must retain these values with
-  the pending gesture through a lost response, network reconnect or page
-  reload. Retry uses the same values. A separate confirmed Send uses a
-  new key. The interface lane owns this change.
+- Startup counts rows in both tables from the prior outbox and refuses to serve
+  until the previous release has resolved them.
+
+## Send request key
+
+Before the first Send, save one `idempotency_key` with the qualified operation,
+exact payload and exact slot selection. Keep that pending gesture across a lost
+response, reconnect or page reload. Retry with the same key, operation, payload
+and slot selection. A separate confirmed Send or run restart gets a new key.
 
 ## Append counts
 
