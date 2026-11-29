@@ -20,8 +20,8 @@ state:
   pinned: yes/no, default no
   muted: yes/no, default no
   draft: long text
-row: title, people, unread
-page: records(quote, mentions, attachments)
+row: title title, leading people, unread
+page: records(mentions, attachments, quote quote)
 operations:
   add: title
   change: only archived

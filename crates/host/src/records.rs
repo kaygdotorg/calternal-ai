@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod append;
 mod linked;
+pub(crate) use linked::split_link;
 mod seal;
 
 #[cfg(target_os = "linux")]
@@ -294,7 +295,8 @@ pub(crate) fn escape_body(body: &str) -> String {
 }
 
 impl Space {
-    fn person_name(&self, author: &str) -> Option<&str> {
+    /// Return the readable display name already loaded for the space owner.
+    pub(crate) fn person_name(&self, author: &str) -> Option<&str> {
         self.owner_display.as_ref().and_then(|(account, name)| {
             (calternal_types::AccountId::parse(author).ok() == Some(*account))
                 .then_some(name.as_str())

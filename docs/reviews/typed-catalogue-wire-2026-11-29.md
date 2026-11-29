@@ -178,3 +178,33 @@ preserves declaration order, including named and direct totals.
 
 The previous `groups`, `rows[].groups`, `totals`, `namedTotals`
 and `namedTotalErrors` remain for the browser during its transition.
+
+## Pages and records
+
+An ordered page section has a kind-scoped ID, such as `section-2`.
+Repeated record sections remain separate. Each record carries its own
+ordered-section previews by ID, plus its canonical link, readable
+author, bounded excerpt and checked record actions.
+
+```json
+{
+  "type":"verified",
+  "item":"f72c5864-e8ca-4509-b9f1-9e8e2d21008b",
+  "anchor":"123456789ABCDEFG",
+  "at":1795942800000,
+  "writer":{"type":"person","account":"p_…","name":"Owner"},
+  "displayAuthor":"Owner",
+  "body":"A response",
+  "values":{},
+  "canonicalLink":"[Record](<Records/Second.md#^123456789ABCDEFG>)",
+  "excerpt":"A response",
+  "applicability":{"transcript.entries.remove record":{"allowed":true}},
+  "quotePreviews":{"section-2":{"status":"unavailable"}}
+}
+```
+
+An outside record's typed fields are `{"type":"outside","displayId":"…"}`.
+Its legacy `anchor`, `author`, `writer`, `at`, `fields` and
+`body` remain temporarily for the browser. A missing or unreadable
+quote returns `{"status":"unavailable"}` without content or target
+identity.

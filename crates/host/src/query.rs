@@ -7,6 +7,7 @@ mod clock;
 pub(crate) use clock::Civil;
 use clock::Clock;
 mod projection;
+mod record_projection;
 mod search;
 mod typed_projection;
 
@@ -143,7 +144,9 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         &collection,
         &rows,
         &inputs,
-        input.records.then_some((space, record_rows.as_slice())),
+        input
+            .records
+            .then_some((space, actor, record_rows.as_slice())),
         result,
         cursor,
         limit,
@@ -173,7 +176,13 @@ pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
     let mut budget = Budget::default();
     let records = budget.records(space, input.item)?;
     let bytes = load_record_file(space, row, &mut budget)?;
-    let views = record_views(space, row, &bytes, &records, &kind, &mut budget)?;
+    let views = record_projection::Projection::new(space, actor).records(
+        row,
+        &bytes,
+        &records,
+        &kind,
+        &mut budget,
+    )?;
     let prefix = bytes
         .get(..row.head.prefix as usize)
         .ok_or_else(|| Error::conflict("The item file changed outside the host."))?;
@@ -225,26 +234,6 @@ fn load_record_file(space: &Space, row: &Row, budget: &mut Budget) -> Result<Vec
     // The parser and projected values can each own a copy of the source.
     budget.bytes(bytes.len().saturating_mul(3) as u64)?;
     Ok(bytes)
-}
-
-fn record_views(
-    space: &Space,
-    row: &Row,
-    bytes: &[u8],
-    records: &[Record],
-    kind: &Kind,
-    budget: &mut Budget,
-) -> Result<Vec<Value>> {
-    let mut views = space.record_views(&row.head, bytes, records, kind)?;
-    for record in &mut views {
-        budget.json("writer", &record["writer"])?;
-        if let Some(fields) = record["fields"].as_object() {
-            let values = Value::Object(declarations::wire::project_fields(&kind.records, fields)?);
-            budget.json("values", &values)?;
-            record["values"] = values;
-        }
-    }
-    Ok(views)
 }
 
 struct QueryInput {

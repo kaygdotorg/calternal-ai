@@ -57,8 +57,8 @@ fn project_kind(space: &Space, actor: &Actor, owner: &str, kind: &format::Kind) 
         };
         json!({"role":role,"field":entry.field,"valueType":schema::value_type(owner, entry.value_type.as_ref())})
     }).collect();
-    let page: Vec<_> = kind.compiled_page.iter().filter_map(|entry| {
-        Some(match entry {
+    let page: Vec<_> = kind.compiled_page.iter().enumerate().filter_map(|(index, entry)| {
+        let mut node = match entry {
             PageEntry::Body => json!({"type":"body"}),
             PageEntry::Properties => json!({"type":"properties","fields":format::ordered_fields(&kind.fields)
                 .map(|(name, _)| name).filter(|name| field_visible(name)).collect::<Vec<_>>()}),
@@ -93,7 +93,9 @@ fn project_kind(space: &Space, actor: &Actor, owner: &str, kind: &format::Kind) 
                         unavailable("This host cannot collect records from other items.")
                     }})
             }
-        })
+        };
+        node["id"] = json!(format!("section-{}", index + 1));
+        Some(node)
     }).collect();
     let operation_visible = |operation: &format::Operation| {
         shell_visible(actor, owner)

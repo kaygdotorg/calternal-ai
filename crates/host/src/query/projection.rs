@@ -1,5 +1,5 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
-use super::{Budget, Clock, QueryInput, typed_projection};
+use super::{Budget, Clock, QueryInput, record_projection, typed_projection};
 use crate::declarations::catalogue::surfaces;
 use crate::declarations::{
     self, Kind,
@@ -18,7 +18,7 @@ pub(super) fn page(
     collection: &declarations::Collection,
     rows: &[&Row],
     inputs: &[QueryInput],
-    record_rows: Option<(&Space, &[Vec<Record>])>,
+    record_rows: Option<(&Space, &calternal_types::Actor, &[Vec<Record>])>,
     result: format::QueryResult,
     cursor: Option<Uuid>,
     limit: usize,
@@ -98,6 +98,8 @@ pub(super) fn page(
             ])))
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut record_projection =
+        record_rows.map(|(space, actor, _)| record_projection::Projection::new(space, actor));
     let rows = page
         .rows
         .into_iter()
@@ -112,19 +114,15 @@ pub(super) fn page(
                 clock,
                 budget,
             )?;
-            if let Some((space, records)) = record_rows {
+            if let Some((space, _, records)) = record_rows {
                 let record_views = if kind.records.is_empty() {
                     Vec::new()
                 } else {
                     let bytes = super::load_record_file(space, source, budget)?;
-                    super::record_views(
-                        space,
-                        source,
-                        &bytes,
-                        &records[selected.index],
-                        kind,
-                        budget,
-                    )?
+                    record_projection
+                        .as_mut()
+                        .expect("record projection")
+                        .records(source, &bytes, &records[selected.index], kind, budget)?
                 };
                 row["records"] = Value::Array(record_views);
             }

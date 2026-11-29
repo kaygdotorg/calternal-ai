@@ -544,3 +544,73 @@ fn checked_actions_keep_empty_creation_and_use_declared_targets() {
     );
     assert!(f.call("s.state", request, None).is_err());
 }
+
+#[test]
+fn records_project_verified_links_and_authorized_section_quotes() {
+    let f = Fixture::new();
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join("kinds")).unwrap();
+    std::fs::write(
+        bundle.path().join("plugin.md"),
+        "---\nplugin: transcript\nname: Transcript\nversion: 1.0.0\nformat: 1\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.path().join("kinds/entries.md"),
+        r#"---
+kind: entries
+name: Entry
+format: 1
+folder: Records
+editable: outside
+fields:
+  title: text, required
+records:
+  reply: link(entries records)
+page: title, records(quote reply), body, records(reply)
+operations:
+  append record: reply
+  change record: reply, within 48h
+---
+Ordered transcript sections.
+"#,
+    )
+    .unwrap();
+    f.host
+        .install_local(f.owner, f.space, bundle.path(), false)
+        .unwrap();
+    let first = f.add("transcript.entries", json!({"title":"First"}), "");
+    let second = f.add("transcript.entries", json!({"title":"Second"}), "");
+    let initial = f.write(
+        json!({"op":"append record","item":first,"record":{"fields":{},"body":"A readable quote"}}),
+    );
+    let link = initial["changes"][0]["link"].clone();
+    f.write(json!({"op":"append record","item":second,"record":{"fields":{"reply":link},"body":"A response"}}));
+    let view = f.read(&second);
+    let record = &view["records"][0];
+    assert_eq!(record["type"], "verified");
+    assert_eq!(record["item"], second);
+    assert_eq!(record["displayAuthor"], "Owner");
+    assert_eq!(record["excerpt"], "A response");
+    assert_eq!(
+        record["applicability"]["transcript.entries.change record"]["allowed"],
+        true
+    );
+    assert_eq!(
+        record["applicability"]["transcript.entries.remove record"]["allowed"],
+        true
+    );
+    assert_eq!(
+        record["quotePreviews"]["section-2"],
+        json!({
+            "status":"available","author":"Owner","link":link,"excerpt":"A readable quote"
+        })
+    );
+    assert!(record["quotePreviews"]["section-4"].is_null());
+    f.write(json!({"op":"remove","item":first}));
+    let view = f.read(&second);
+    assert_eq!(
+        view["records"][0]["quotePreviews"]["section-2"],
+        json!({"status":"unavailable"})
+    );
+}
