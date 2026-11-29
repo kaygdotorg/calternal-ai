@@ -108,15 +108,42 @@ journalctl --user -u calternal-chat-preview
 
 ## Real provider configuration
 
-Build the small adapter image on the dev VM. It contains Node and the
-Calternal adapter. The plugin start script installs the pinned Claude Code
-package into the run home when the executable is absent.
+
+Run the smoke from a clean export on the dev VM. Supply the operator sign-in
+directory by path. The smoke creates a disposable personal space, approves the
+bundle and image, and sends one prompt.
 
 ```sh
-~/bin/lock-shared nix develop -c npm ci
-~/bin/lock-shared nix develop -c npm run build:plugins
-~/bin/lock-shared nix develop -c plugins-v2/calternal-chat-claude-code/test/build-real-image.sh
+~/bin/lock-shared nix develop -c bash -ec '
+  npm ci
+  npm run build:plugins
+  cargo build -p calternal-host --bin calternal-host
+  npm run build -w apps/web
+  image_tag=localhost/calternal-chat-claude-code-real:preview
+  plugins-v2/calternal-chat-claude-code/test/build-real-image.sh --cache-claude "$image_tag"
+  CALTERNAL_REAL_RUN_IMAGE="$(podman image inspect --format "{{.Id}}" "$image_tag")" \
+    CALTERNAL_RUN_SIGN_IN_DIR=/home/claude/test-login/claude \
+    node apps/web/e2e/host-real-provider.mjs
+'
 ```
+
+`--cache-claude` caches the same pinned install that the wrapper uses on
+demand. The wrapper uses the image executable when present and installs
+into the run home only when the executable is absent. The Chat harness keeps
+its API-only allowlist with the cached image. An adapter-only image needs an
+Owner-approved egress policy that allows the package download.
+
+The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
+the checked sign-in file from the read-only seed mount into a private,
+writable file under `$HOME/.claude`. The home and its copy disappear at
+container removal. The operator file stays private.
+
+The smoke explicitly calls Stop after it confirms the saved reply. Stop kills
+the run's PID namespace so child processes cannot outlive it. Podman exec
+can report exit code 137 for that kill. The host records the Podman client's
+exit status, so the separate signal field is null when that client exits
+normally with code 137. A wrapper that exits on its own can report a clean
+exit. The host still tears down the container and any remaining processes.
 
 The host supports an Owner-approved `sends out: the public web` declaration
 through its HTTPS CONNECT proxy. Explicit host lists still select exact
@@ -125,13 +152,6 @@ The public policy permits 2 GiB per run across both transfer directions,
 8 simultaneous tunnels, 4,096 connections, a 10-second handshake,
 90 seconds of inactivity and 30 minutes per tunnel. It logs the destination
 and bytes in each direction. The proxy does not carry UDP.
-
-The Chat harness keeps its API-only declaration until run storage supports
-a quota-enforced persistent home and workspace. The dev VM uses ext4 and
-rootless Podman refused to mount a size-limited volume. The small adapter
-image requires a writable executable home and the public-web approval to
-bootstrap Claude Code. The setup and smoke for real persistent runs remain
-pending. The harness owns sign-in renewal inside its workspace.
 
 ### Rootless networking and the microVM boundary
 
@@ -152,12 +172,8 @@ to the guest's outer packets. Traffic inside a tunnel that the guest built
 with its own identity stays inside that tunnel. Run the same listener
 tests and public UDP check before enabling a microVM network.
 
-A persistent Podman store needs a quota-enabled backing filesystem.
-Give each space, person, chat and plugin a separate home and work pair
-under the configured runs root. Assign a hard byte and inode quota to
-the pair before mounting it. The permanent chat and account erasure paths
-must stop the runs and remove the matching pair, including its sign-in
-and tools. The configured filesystem and erasure hooks are pending.
+Persistent workspace and sign-in storage are part of the microVM work.
+The rootless preview uses an ephemeral home.
 
 ## Browser verification
 

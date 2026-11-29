@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import net from "node:net";
-import { access, readFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir } from "node:fs/promises";
 import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -54,29 +54,31 @@ function waitForControl(socketPath) {
   });
 }
 
+async function seedSignIn(env) {
+  if (!env.CALTERNAL_PROVIDER_LOGIN_DIR) return;
+  const name = ".credentials.json";
+  const config = path.join(env.HOME, ".claude");
+  const destination = path.join(config, name);
+  await mkdir(config, { mode: 0o700 });
+  await copyFile(path.join(env.CALTERNAL_PROVIDER_LOGIN_DIR, name), destination, constants.COPYFILE_EXCL);
+  await chmod(destination, 0o600);
+  delete env.CALTERNAL_PROVIDER_LOGIN_DIR;
+}
+
 async function prepareClaude(env) {
   const prefix = path.join(env.HOME, ".local", "share", "calternal-claude-code");
   const bin = path.join(prefix, "node_modules", ".bin");
   const paths = (env.PATH || "/usr/bin:/bin").split(path.delimiter);
-  for (const dir of [bin, ...paths]) {
+  for (const dir of [...paths, bin]) {
     try {
       await access(path.join(dir, "claude"), constants.X_OK);
-      env.PATH = [bin, ...paths].join(path.delimiter);
+      env.PATH = dir === bin ? [bin, ...paths].join(path.delimiter) : paths.join(path.delimiter);
       return;
     } catch {}
   }
 
-  const { source } = JSON.parse(await readFile(
-    "/opt/calternal-provider/dist/runtime.json", "utf8",
-  ));
-  if (!/^@anthropic-ai\/claude-code@[0-9]+\.[0-9]+\.[0-9]+$/.test(source)) {
-    throw new Error("Claude Code package needs a pinned version");
-  }
   const proxy = "http://127.0.0.1:17853";
-  const install = spawn("/usr/local/bin/npm", [
-    "install", "--prefix", prefix, "--no-audit", "--no-fund",
-    "--registry=https://registry.npmjs.org", source,
-  ], {
+  const install = spawn("/opt/calternal-provider/bin/install-claude", [prefix], {
     env: {
       ...env,
       HTTP_PROXY: proxy,
@@ -117,6 +119,7 @@ try {
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   await waitForBridge(bridge);
+  await seedSignIn(env);
   env.CALTERNAL_RUN_CONTROL_SOCKET ||= "/run/calternal-egress/control.sock";
   control = await waitForControl(env.CALTERNAL_RUN_CONTROL_SOCKET);
   await prepareClaude(env);

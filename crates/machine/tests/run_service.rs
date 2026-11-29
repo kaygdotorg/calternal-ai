@@ -404,10 +404,17 @@ exec podman "$@"
             "/bin/sh",
             "-ec",
             r#"test "$(cat /run/calternal-provider-login/.credentials.json)" = 'test fixture'
+               test -f /home/agent/.claude/.credentials.json
+               test ! -L /home/agent/.claude/.credentials.json
+               test "$(stat -c %a /home/agent/.claude/.credentials.json)" = 600
+               test "$(cat /home/agent/.claude/.credentials.json)" = 'test fixture'
+               printf changed >> /home/agent/.claude/.credentials.json
+               test "$(cat /run/calternal-provider-login/.credentials.json)" = 'test fixture'
                test ! -e /run/calternal-provider-login/unrelated
                ! printf changed >> /run/calternal-provider-login/.credentials.json
                test "$(stat -f -c %T /home/agent)" = tmpfs
-               grep -Eq ' /home/agent tmpfs [^ ]*size=65536k' /proc/mounts
+               grep -Eq ' /home/agent tmpfs [^ ]*size=786432k' /proc/mounts
+               ! grep -Eq ' /home/agent tmpfs [^ ]*noexec' /proc/mounts
                ! touch /opt/outside-tmpfs"#,
         ])
         .output()
@@ -452,7 +459,8 @@ async fn fake_run_uses_a_read_only_root_and_bounded_temporary_writes() {
             r#"if touch /opt/unbounded 2>/dev/null; then exit 1; fi
                if touch /work/unbounded 2>/dev/null; then exit 2; fi
                test "$(stat -f -c %T /home/agent)" = tmpfs
-               grep -Eq ' /home/agent tmpfs [^ ]*size=65536k' /proc/mounts
+               grep -Eq ' /home/agent tmpfs [^ ]*size=786432k' /proc/mounts
+               ! grep -Eq ' /home/agent tmpfs [^ ]*noexec' /proc/mounts
                grep -Eq ' /tmp tmpfs [^ ]*size=16384k' /proc/mounts
                printf fixture > /home/agent/writable"#,
         ])

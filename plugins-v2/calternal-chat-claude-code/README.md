@@ -36,7 +36,8 @@ waits for its process family to exit. Podman removes the container artifacts
 afterward.
 
 The [real provider procedure](../../docs/dev-chat-preview.md#real-provider-configuration)
-builds the small adapter image. The wrapper installs the pinned Claude Code
-package into the run home on demand. The disposable bootstrap test
+builds the small adapter image. Pass `--cache-claude` to cache the same pinned Claude Code install in the image.
+The wrapper uses the cached executable when present and installs into the
+run home on demand when it is absent. The disposable bootstrap test
 `base_image_bootstraps_claude_without_sign_in` uses a quota-bounded tmpfs
 and makes no Claude turns.

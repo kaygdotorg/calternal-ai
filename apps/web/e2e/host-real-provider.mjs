@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -29,6 +30,7 @@ async function smoke() {
   const bundles = ["calternal-chat", "calternal-chat-claude-code"]
     .map((plugin) => path.join(root, "plugins-v2", plugin));
   const refused = new Set();
+  const contacted = new Set();
   let host, exited, browser, result;
   let phase = "start disposable host";
 
@@ -65,6 +67,8 @@ async function smoke() {
       createInterface({ input: host.stderr }).on("line", (line) => {
         const denied = /^harness egress refused (?:undeclared host|unsafe DNS answer for) ([a-z0-9.-]+)$/.exec(line);
         if (denied) refused.add(denied[1]);
+        const forwarded = /^harness egress bytes ([a-z0-9.-]+) to_upstream (\d+) to_run (\d+)$/.exec(line);
+        if (forwarded && (Number(forwarded[2]) || Number(forwarded[3]))) contacted.add(forwarded[1]);
       });
       exited.then(() => { clearTimeout(deadline); reject(new Error("host exited")); }, reject);
     });
@@ -109,6 +113,10 @@ async function smoke() {
     await page.goto(`${origin}/v1/auth/status`);
     phase = "review plugin and send one prompt";
     result = await page.evaluate(singleTurn, { space: session.space, prompt, slot });
+    // Stop has ended the process. Let the host finish draining the egress log.
+    for (let attempt = 0; result.passed && !contacted.size && attempt < 30; attempt++) {
+      await sleep(100);
+    }
   } catch {
     result = { passed: false, phase };
   } finally {
@@ -121,8 +129,9 @@ async function smoke() {
     result.stderr = safeStderr(Buffer.concat(result.stderr.map((chunk) => Buffer.from(chunk, "base64")))
       .toString("utf8"));
   }
-  console.log(JSON.stringify({ ...result, refused: [...refused].sort() }));
+  console.log(JSON.stringify({ ...result, contacted: [...contacted].sort(), refused: [...refused].sort() }));
   assert.ok(result.passed, "No run-stamped reply and streamed chunk within 120 seconds");
+  assert.deepEqual([...contacted], ["api.anthropic.com"], "Expected only the Anthropic API tunnel");
 }
 
 // Preserve short, known diagnostic words. Suppress arbitrary strings, including
