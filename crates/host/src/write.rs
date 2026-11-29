@@ -2,9 +2,9 @@
 mod apply;
 mod declared;
 
-use apply::apply;
+use apply::{apply, authorize_change};
 
-use crate::declarations::{Fields, Kind, OperationForm, apply_fields, write_item};
+use crate::declarations::{Fields, Kind, OperationForm, apply_fields, extensions, write_item};
 use crate::reactions::Observations;
 use crate::records::{self, Record};
 use crate::space::{Head, ITEM_BYTES, Receipt, Row, Space};
@@ -191,7 +191,11 @@ pub(crate) fn write(
                 }
                 operation(&declaration, actor, "add", None)?;
                 let mut stored = Fields::new();
-                apply_fields(&declaration.fields, &mut stored, fields, true)?;
+                extensions::write_fields(space, actor, &declaration, &fields, true)?;
+                let (added, owned): (Fields, Fields) =
+                    fields.into_iter().partition(|(key, _)| key.contains('.'));
+                apply_fields(&declaration.fields, &mut stored, owned, true)?;
+                extensions::apply(&added, &mut stored);
                 let escaped = records::escape_body(body.as_deref().unwrap_or(declaration.template));
                 let bytes =
                     write_item("---\n---\n", &stored, Some(&escaped), &declaration)?.into_bytes();
@@ -242,9 +246,13 @@ pub(crate) fn write(
                     | Change::Redact { item, .. } => *item,
                     Change::Add { .. } => unreachable!(),
                 };
+                let target = working
+                    .get(&id)
+                    .map(|item| Ok(&item.row))
+                    .unwrap_or_else(|| space.row(id))?;
+                authorize_change(space, actor, &target.head.kind, &other)?;
                 if let std::collections::btree_map::Entry::Vacant(slot) = working.entry(id) {
                     let row = space.row(id)?.clone();
-                    space.permits(actor, &row.head.kind, true)?;
                     let records = space.records(id)?;
                     let bytes = space.read_verified(&row.head, &records)?;
                     total_bytes += bytes.len();

@@ -3,10 +3,13 @@ mod ad_hoc;
 mod budget;
 mod projection;
 mod search;
+mod state;
+pub(crate) use state::state;
 
 #[cfg(test)]
 mod tests;
 
+use crate::clock::{ClientClock, Clock};
 use crate::declarations::{self, Collection, FieldType, Kind};
 use crate::internal;
 use crate::records::Record;
@@ -14,10 +17,12 @@ use crate::space::{Row, Space};
 use ad_hoc::ad_hoc;
 use budget::Budget;
 use calternal_format as format;
-use calternal_types::{Actor, Error, ErrorCode, Result, Via};
-use rusqlite::{OptionalExtension, params};
+#[cfg(test)]
+use calternal_types::ErrorCode;
+use calternal_types::{Actor, Error, Result, Via};
+use rusqlite::params;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -25,6 +30,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
+    clock: Option<ClientClock>,
     from: Option<String>,
     collection: Option<String>,
     #[serde(rename = "where")]
@@ -42,23 +48,69 @@ pub(crate) struct Query {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Read {
     item: Uuid,
+    clock: Option<ClientClock>,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
-pub(crate) enum State {
-    Get {
-        item: Uuid,
-        key: String,
-    },
-    Set {
-        item: Uuid,
-        key: String,
-        value: Value,
-    },
+pub(crate) fn query(space: &mut Space, actor: &Actor, input: Query) -> Result<Value> {
+    live_query(space, actor, input, false)
 }
 
-pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value> {
+pub(crate) fn live_query(
+    space: &mut Space,
+    actor: &Actor,
+    input: Query,
+    refresh: bool,
+) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), refresh)?;
+    select(space, actor, input, &clock, None)
+}
+
+pub(crate) fn open_extension(
+    space: &Space,
+    actor: &Actor,
+    name: &str,
+    input: &Value,
+) -> Result<Option<Value>> {
+    let Some((owner, rest)) = name.split_once('.') else {
+        return Ok(None);
+    };
+    let Some((kind, operation)) = rest.split_once('.') else {
+        return Ok(None);
+    };
+    if !operation.contains('.') {
+        return Ok(None);
+    }
+    let qualified = format!("{owner}.{kind}");
+    let Ok(kind) = space.kind(&qualified) else {
+        return Ok(None);
+    };
+    let Some((binding, name)) = space.extension_operation(actor, &kind, operation) else {
+        return Ok(None);
+    };
+    if !matches!(
+        binding.extension.operations[&name].form,
+        format::OperationForm::Open(_)
+    ) {
+        return Ok(None);
+    }
+    if actor.via.is_some() {
+        return Err(Error::forbidden("Only a person can open this view."));
+    }
+    if input.as_object().is_none_or(|input| !input.is_empty()) {
+        return Err(Error::invalid_input("This open operation takes no inputs."));
+    }
+    let query = crate::decode(serde_json::json!({ "from": &qualified }))?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
+    select(space, actor, query, &clock, Some((binding, name))).map(Some)
+}
+
+fn select(
+    space: &Space,
+    actor: &Actor,
+    input: Query,
+    clock: &Clock,
+    open: Option<(declarations::extensions::Binding<'_>, String)>,
+) -> Result<Value> {
     let (from, collection) = match (&input.from, &input.collection) {
         (Some(from), None) => (
             from.to_owned(),
@@ -94,6 +146,9 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         if !matches!(sort.field.as_str(), "manual" | "edited" | "id" | "kind")
             && !kind.fields.contains_key(&sort.field)
             && !collection.fields.contains_key(&sort.field)
+            && !space
+                .extensions(actor, kind.id, kind.compiled)
+                .any(|binding| binding.field(&sort.field).is_some())
         {
             return Err(Error::invalid_input("Unknown sort field."));
         }
@@ -105,7 +160,6 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         .transpose()
         .map_err(|_| Error::invalid_input("Invalid query cursor."))?;
     let mut budget = Budget::default();
-    let clock = declarations::clock()?;
     let mut search = search::Search::new(input.search.as_deref(), &kind.search)?;
     let mut rows = Vec::new();
     let mut inputs = Vec::new();
@@ -117,15 +171,27 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         } else {
             budget.records(space, row.head.id)?
         };
-        inputs.push(query_input(
-            space,
-            actor,
-            &kind,
-            row,
-            &records,
-            &clock,
-            &mut budget,
-        )?);
+        let candidate = query_input(space, actor, &kind, row, &records, clock, &mut budget)?;
+        if let Some((binding, operation)) = &open {
+            let context = format::EvalContext { ..clock.context() };
+            let visible = budget.work(|steps| {
+                binding.extension.open_matches(
+                    &binding.manifest.id,
+                    kind.compiled,
+                    operation,
+                    format::Row {
+                        fields: &candidate.fields,
+                        metadata: &candidate.metadata,
+                    },
+                    &context,
+                    steps,
+                )
+            })?;
+            if !visible {
+                continue;
+            }
+        }
+        inputs.push(candidate);
         if input.records {
             record_rows.push(records);
         }
@@ -140,7 +206,7 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
             offset: 0,
             limit: rows.len(),
         },
-        &clock,
+        clock,
         &|index, row| search.matches(index, row),
         &mut budget,
     )?;
@@ -152,12 +218,13 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
         result,
         cursor,
         limit,
-        &clock,
+        clock,
         &mut budget,
     )
 }
 
-pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
+pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), false)?;
     let row = space.row(input.item)?;
     space.permits(actor, &row.head.kind, false)?;
     let kind = space.kind(&row.head.kind)?;
@@ -175,7 +242,6 @@ pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
     } else {
         let mut collection = ad_hoc(None, &[])?;
         collection.ignoring_default = true;
-        let clock = declarations::clock()?;
         let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
         let result = execute(
             &collection,
@@ -234,6 +300,8 @@ fn record_views(
 
 struct QueryInput {
     fields: format::Fields,
+    added: format::Fields,
+    added_computed: format::Fields,
     metadata: format::Fields,
     state: Option<format::Fields>,
     records: Vec<format::Fields>,
@@ -246,7 +314,7 @@ fn query_input(
     kind: &Kind<'_>,
     row: &Row,
     records: &[Record],
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<QueryInput> {
     let owner = kind.id.split_once('.').expect("qualified kind").0;
@@ -316,12 +384,7 @@ fn query_input(
             fields: &empty,
             metadata: &empty,
         };
-        let context = format::EvalContext {
-            today: Some(&clock.0),
-            now: Some(&clock.1),
-            offset_seconds: Some(0),
-            ..format::EvalContext::default()
-        };
+        let context = format::EvalContext { ..clock.context() };
         for (name, field) in &kind.state {
             if !state.contains_key(name)
                 && let Some(default) = &field.default
@@ -352,16 +415,52 @@ fn query_input(
             ]))
         })
         .collect::<Result<Vec<_>>>()?;
-    for (key, value) in &row.fields {
+    let metadata = format::Fields::from([
+        ("id".into(), format::Value::Text(row.head.id.to_string())),
+        ("kind".into(), format::Value::Text(row.head.kind.clone())),
+        ("edited".into(), at(row.head.edited)?),
+    ]);
+    let mut fields = format::Fields::new();
+    for (key, value) in row.fields.iter().filter(|(key, _)| !key.contains('.')) {
         budget.json(key, value)?;
+        fields.insert(key.clone(), declarations::as_format(value)?);
     }
+    let mut added = format::Fields::new();
+    let mut added_computed = format::Fields::new();
+    let context = format::EvalContext { ..clock.context() };
+    for binding in space.extensions(actor, kind.id, kind.compiled) {
+        let stored = declarations::extensions::values(&binding, &row.fields)?;
+        let mut scoped = fields.clone();
+        scoped.extend(stored.clone());
+        for (key, value) in &stored {
+            budget.format(key, value)?;
+        }
+        added.extend(stored);
+        added_computed.extend(budget.work(|steps| {
+            binding.extension.compute_fields_bounded(
+                &binding.manifest.id,
+                owner,
+                kind.compiled,
+                format::Row {
+                    fields: &scoped,
+                    metadata: &metadata,
+                },
+                &context,
+                steps,
+            )
+        })?);
+    }
+    fields.extend(
+        added
+            .iter()
+            .chain(&added_computed)
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
     Ok(QueryInput {
-        fields: declarations::as_fields(&row.fields)?,
-        metadata: format::Fields::from([
-            ("id".into(), format::Value::Text(row.head.id.to_string())),
-            ("kind".into(), format::Value::Text(row.head.kind.clone())),
-            ("edited".into(), at(row.head.edited)?),
-        ]),
+        fields,
+        added,
+        added_computed,
+        metadata,
         state,
         records: stamps,
         record_positions,
@@ -388,7 +487,7 @@ pub(crate) fn contains(
         loaded = budget.records(space, row.head.id)?;
         &loaded
     };
-    let clock = declarations::clock()?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
     let input = query_input(space, actor, &kind, row, records, &clock, &mut budget)?;
     let page = format::Page {
         offset: 0,
@@ -412,7 +511,7 @@ fn execute(
     kind: &Kind<'_>,
     inputs: &[QueryInput],
     page: format::Page,
-    clock: &(String, String),
+    clock: &Clock,
     matches_row: &dyn Fn(usize, format::Row<'_>) -> bool,
     budget: &mut Budget,
 ) -> Result<format::QueryResult> {
@@ -456,11 +555,8 @@ fn execute(
         })
         .collect::<BTreeMap<_, _>>();
     let context = format::EvalContext {
-        today: Some(&clock.0),
-        now: Some(&clock.1),
-        offset_seconds: Some(0),
         rows: Some(&contexts),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     budget.work(|steps| {
         format::evaluate_query_bounded(
@@ -473,128 +569,4 @@ fn execute(
             steps,
         )
     })
-}
-
-pub(crate) fn state(
-    space: &mut Space,
-    actor: &Actor,
-    input: State,
-    key: Option<String>,
-    event: Option<&str>,
-) -> Result<Value> {
-    let (item, name, set) = match input {
-        State::Get { item, key } => (item, key, None),
-        State::Set { item, key, value } => (item, key, Some(value)),
-    };
-    let row = space.row(item)?;
-    space.permits(actor, &row.head.kind, true)?;
-    let kind = space.kind(&row.head.kind)?;
-    let field = kind
-        .state
-        .get(&name)
-        .ok_or_else(|| Error::invalid_input("State key is undeclared."))?;
-    let owner = row
-        .head
-        .kind
-        .split_once('.')
-        .expect("qualified kind")
-        .0
-        .to_owned();
-    let Some(value) = set else {
-        return Ok(json!({"value":state_value(space, actor, &kind, item, &name)?}));
-    };
-    if !value.is_null()
-        && !field
-            .field_type
-            .as_ref()
-            .is_some_and(|field| declarations::accepts(field, &value))
-    {
-        return Err(Error::invalid_input("State value has the wrong type."));
-    }
-    let effective = if value.is_null() {
-        declarations::field_default(field)?.unwrap_or_default()
-    } else {
-        value.clone()
-    };
-    let response = json!({"value":effective});
-    let serialized = value.to_string();
-    if serialized.len() > 65_536 {
-        return Err(Error::new(
-            ErrorCode::TooLarge,
-            "Viewer state exceeds 64 KiB for this plugin.",
-        ));
-    }
-    let receipt = space.receipt_for_effect(
-        &format!("state:{}", serde_json::to_string(actor).map_err(internal)?),
-        key.as_deref(),
-        &serde_json::to_vec(&(item, &name, &value)).map_err(internal)?,
-        event,
-    )?;
-    if let Some(replay) = receipt.as_ref().and_then(|receipt| receipt.replay.clone()) {
-        return Ok(replay);
-    }
-    let account = actor.account.to_string();
-    let is_anchor = field.field_type == Some(FieldType::Anchor);
-    let tx = space.db.transaction().map_err(internal)?;
-    let ordinal = if is_anchor && !value.is_null() {
-        let ordinal: Option<i64> = tx
-            .query_row(
-                "SELECT ordinal FROM records WHERE item=?1 AND anchor=?2",
-                params![item.to_string(), value.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(internal)?;
-        Some(ordinal.ok_or_else(|| Error::not_found("Record anchor was not found on this item."))?)
-    } else {
-        None
-    };
-    if value.is_null() {
-        tx.execute(
-            "DELETE FROM viewer_state WHERE plugin=?1 AND item=?2 AND name=?3 AND account=?4",
-            params![owner, item.to_string(), name, account],
-        )
-        .map_err(internal)?;
-    } else {
-        let size: i64 = tx.query_row("SELECT COALESCE(SUM(length(CAST(value AS BLOB)) + length(CAST(name AS BLOB)) + length(item)),0)
-            FROM viewer_state WHERE plugin=?1 AND account=?4 AND NOT(item=?2 AND name=?3)",
-            params![owner, item.to_string(), name, account], |row| row.get(0)).map_err(internal)?;
-        if size as usize + serialized.len() + name.len() + 36 > 65_536 {
-            return Err(Error::new(
-                ErrorCode::TooLarge,
-                "Viewer state exceeds 64 KiB for this plugin.",
-            ));
-        }
-        tx.execute(
-            "INSERT INTO viewer_state VALUES(?1,?2,?3,?4,?5,?6)
-            ON CONFLICT DO UPDATE SET value=excluded.value, ordinal=excluded.ordinal",
-            params![owner, item.to_string(), name, serialized, ordinal, account],
-        )
-        .map_err(internal)?;
-    }
-    if let Some(receipt) = receipt {
-        receipt.store(&tx, &response, calternal_types::now_ms())?;
-    }
-    tx.commit().map_err(internal)?;
-    Ok(response)
-}
-
-fn state_value(space: &Space, actor: &Actor, kind: &Kind, item: Uuid, name: &str) -> Result<Value> {
-    let field = kind
-        .state
-        .get(name)
-        .ok_or_else(|| Error::invalid_input("State key is undeclared."))?;
-    let owner = kind.id.split_once('.').expect("qualified kind").0;
-    let stored: Option<String> = space
-        .db
-        .query_row(
-            "SELECT value FROM viewer_state WHERE plugin=?1 AND item=?2 AND name=?3 AND account=?4",
-            params![owner, item.to_string(), name, actor.account.to_string()],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    stored
-        .map(|raw| serde_json::from_str(&raw).map_err(internal))
-        .unwrap_or_else(|| Ok(declarations::field_default(field)?.unwrap_or_default()))
 }

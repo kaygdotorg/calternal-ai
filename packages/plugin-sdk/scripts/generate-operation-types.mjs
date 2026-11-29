@@ -2,10 +2,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 const source = relative => readFile(new URL(`../../../crates/${relative}`, import.meta.url), "utf8");
-const [write, query, wire] = await Promise.all([
+const [write, query, wire, clock] = await Promise.all([
   source("host/src/write.rs"),
   source("host/src/query.rs"),
   source("plugin-host/src/operations/wire.rs"),
+  source("host/src/clock.rs"),
 ]);
 
 function body(source, signature) {
@@ -19,6 +20,7 @@ const fieldTypes = new Map([
   ["Fields", "Fields"], ["String", "string"], ["Uuid", "ItemId"],
   ["records::Input", "RecordBody"], ["u64", "number"], ["usize", "number"],
   ["Vec<String>", "readonly string[]"], ["bool", "boolean"],
+  ["ClientClock", "ClientClock"],
 ]);
 const property = (name, rustType, attrs) => {
   const option = /^Option<(.+)>$/.exec(rustType);
@@ -44,6 +46,9 @@ function fields(lines, spaces) {
   return new Map(declarations);
 }
 const fieldDocs = {
+  clock: "Civil clock supplied by the caller.",
+  date: "Current civil date in the selected zone, in YYYY-MM-DD form.",
+  zone: "IANA time zone name for the selected civil date.",
   from: "Qualified kind name.",
   collection: "Qualified collection name.",
   filter: "Formula predicate evaluated by the host.",
@@ -114,6 +119,7 @@ for (const line of body(wire, "pub enum Method").split("\n")) {
   methodDoc = [];
 }
 
+const clockFields = fields(body(clock, "pub(crate) struct ClientClock"), 4);
 const queryFields = fields(body(query, "pub(crate) struct Query"), 4);
 const queryShape = (required, omitted) => [...queryFields]
   .filter(([name]) => !omitted.includes(name))
@@ -130,7 +136,12 @@ const changeShape = ([name, args]) => [
   "    }",
 ].join("\n");
 
-const generated = `/** A kind query or a stored collection query accepted by the standalone host. */
+const generated = `/** Civil time context accepted by a query. */
+export interface ClientClock {
+${[...clockFields].map(([name, declaration]) => fieldLine(name, declaration, "  ")).join("\n")}
+}
+
+/** A kind query or a stored collection query accepted by the standalone host. */
 export type Query =
   | {
 ${queryShape("from", ["collection"])}

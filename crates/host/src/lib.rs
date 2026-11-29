@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod browser;
+mod clock;
 mod declarations;
 mod installation;
 pub mod live;

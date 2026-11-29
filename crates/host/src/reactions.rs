@@ -288,7 +288,13 @@ fn observation_limit() -> Error {
 }
 
 fn snapshot(row: &Row) -> Value {
-    json!({"id":row.head.id,"kind":row.head.kind,"fields":row.fields,"version":row.head.version})
+    let fields: serde_json::Map<_, _> = row
+        .fields
+        .iter()
+        .filter(|(key, _)| !key.contains('.'))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    json!({"id":row.head.id,"kind":row.head.kind,"fields":fields,"version":row.head.version})
 }
 
 #[cfg(test)]

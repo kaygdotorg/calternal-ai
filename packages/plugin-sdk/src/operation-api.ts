@@ -1,9 +1,19 @@
 /** Author-facing coded operations for the primitives-only plugin host. @module */
 
 // BEGIN HOST OPERATION CONTRACT
+/** Civil time context accepted by a query. */
+export interface ClientClock {
+  /** Current civil date in the selected zone, in YYYY-MM-DD form. */
+  "date": string;
+  /** IANA time zone name for the selected civil date. */
+  "zone": string;
+}
+
 /** A kind query or a stored collection query accepted by the standalone host. */
 export type Query =
   | {
+      /** Civil clock supplied by the caller. */
+      "clock"?: ClientClock;
       /** Qualified kind name. */
       "from": string;
       /** Formula predicate evaluated by the host. */
@@ -20,6 +30,8 @@ export type Query =
       "records"?: boolean;
     }
   | {
+      /** Civil clock supplied by the caller. */
+      "clock"?: ClientClock;
       /** Qualified collection name. */
       "collection": string;
       /** Case-insensitive substring in the kind’s declared search fields. */

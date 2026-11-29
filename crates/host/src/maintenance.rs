@@ -168,11 +168,6 @@ impl Host {
             .is_some_and(|space| space.live.has_subscribers() || space.runs.is_active());
         let mut due = None;
         if let Some(space) = &mut entry.space {
-            let day = time::OffsetDateTime::now_utc().date();
-            if space.projection_day != day {
-                space.projection_day = day;
-                space.live.notify(None);
-            }
             if let Err(error) = space.expire_trash() {
                 internal(error);
             }
@@ -319,7 +314,7 @@ mod tests {
         let host = Host::new(root.path().into(), auth, 1).unwrap();
         tokio::task::spawn_blocking(move || {
             let space = host.auth.spaces().list(owner).unwrap().remove(0).id;
-            let mut observer = host
+            let observer = host
                 .with_space(&Actor::account(owner), space, |storage| {
                     let receipt = storage
                         .receipt("fixture", Some("old"), b"payload")?
@@ -329,23 +324,15 @@ mod tests {
                         &Value::Null,
                         calternal_types::now_ms() - 86_400_100,
                     )?;
-                    storage.projection_day = time::OffsetDateTime::now_utc()
-                        .date()
-                        .previous_day()
-                        .unwrap();
-                    Ok(storage.live.subscribe(owner))
+                    Ok(storage.live.subscribe(owner, storage.zones.get(owner)))
                 })
                 .unwrap();
             let slot = host.space_slot(space).unwrap();
             slot.resident.lock().unwrap().visited = Instant::now() - IDLE;
             let resident = slot.resident.lock().unwrap();
             host.sweep_open(space, slot.clone()).unwrap();
-            assert!(observer.try_recv().is_err(), "busy space defers refresh");
             drop(resident);
             host.sweep_open(space, slot.clone()).unwrap();
-            observer
-                .try_recv()
-                .expect("the new UTC day refreshes subscribers");
             assert!(Arc::ptr_eq(&slot, &host.space_slot(space).unwrap()));
             drop(slot);
             host.sweep(&mut None, &mut Vec::new(), true).unwrap();

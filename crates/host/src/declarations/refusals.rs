@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Resident refusal settings for the space’s owner.
 pub(crate) struct Policy {
     disabled: BTreeMap<String, BTreeSet<usize>>,
+    by_operation: BTreeMap<String, Vec<(String, usize)>>,
 }
 
 #[derive(Deserialize)]
@@ -42,7 +43,40 @@ impl Policy {
                 usize::try_from(row.get::<_, i64>(1).map_err(internal)?).map_err(internal)?;
             disabled.entry(plugin).or_default().insert(index);
         }
-        Ok(Self { disabled })
+        Ok(Self {
+            disabled,
+            by_operation: BTreeMap::new(),
+        })
+    }
+
+    /// Rebuild the per-space candidate index after a full catalogue load.
+    pub(crate) fn reload<'a>(
+        &mut self,
+        manifests: impl Iterator<Item = &'a calternal_format::Manifest>,
+    ) {
+        self.by_operation.clear();
+        for manifest in manifests {
+            self.index(manifest);
+        }
+    }
+
+    /// Index a newly installed manifest. Rule settings remain independent.
+    pub(crate) fn index(&mut self, manifest: &calternal_format::Manifest) {
+        for (position, rule) in manifest.refusals.iter().enumerate() {
+            self.by_operation
+                .entry(rule.operation().to_owned())
+                .or_default()
+                .push((manifest.id.clone(), position));
+        }
+    }
+
+    fn candidates(&self, owner: &str, kind: &str, action: &str) -> &[(String, usize)] {
+        if self.by_operation.is_empty() {
+            return &[];
+        }
+        self.by_operation
+            .get(&format!("{owner}.{kind}.{action}"))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Return whether the owner enabled an installed rule.
@@ -91,18 +125,15 @@ impl Space {
             &'a calternal_format::Refusal,
         ),
     > {
-        self.plugins.values().flat_map(move |plugin| {
-            let manifest = &plugin.manifest;
-            manifest
-                .refusals
-                .iter()
-                .enumerate()
-                .filter_map(move |(index, rule)| {
-                    (rule.matches(owner, &kind.id, operation)
-                        && self.refusal_policy.enabled(&manifest.id, index))
-                    .then_some((manifest, rule))
-                })
-        })
+        self.refusal_policy
+            .candidates(owner, &kind.id, operation)
+            .iter()
+            .filter_map(|(id, index)| {
+                let manifest = &self.plugins[id].manifest;
+                self.refusal_policy
+                    .enabled(id, *index)
+                    .then_some((manifest, &manifest.refusals[*index]))
+            })
     }
 
     /// Test for a matching enabled rule without converting any item data.

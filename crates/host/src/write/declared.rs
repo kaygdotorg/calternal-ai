@@ -137,22 +137,83 @@ fn fits_host(field: &format::FieldType, value: &format::Value) -> bool {
     }
 }
 
+pub(super) fn perform_extension(
+    space: &Space,
+    kind: &Kind<'_>,
+    item: &mut Working,
+    binding: declarations::extensions::Binding<'_>,
+    name: &str,
+    inputs: &Fields,
+    base: Option<u64>,
+) -> Result<()> {
+    let owner = kind.id.split_once('.').expect("qualified kind").0;
+    let (today, now) = declarations::clock()?;
+    let scoped: Fields = item
+        .row
+        .fields
+        .iter()
+        .filter(|(key, _)| !key.contains('.'))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let mut fields = declarations::as_fields(&scoped)?;
+    fields.extend(declarations::extensions::values(
+        &binding,
+        &item.row.fields,
+    )?);
+    let metadata = format::Fields::new();
+    let inputs = declarations::as_fields(inputs)?;
+    let changes = binding
+        .extension
+        .plan_operation(
+            &binding.manifest.id,
+            owner,
+            kind.compiled,
+            name,
+            &OperationInput {
+                item: Some(format::Row {
+                    fields: &fields,
+                    metadata: &metadata,
+                }),
+                fields: &inputs,
+                record: None,
+            },
+            &EvalContext {
+                today: Some(&today),
+                now: Some(&now),
+                offset_seconds: Some(0),
+                ..EvalContext::default()
+            },
+        )
+        .map_err(declarations::invalid)?;
+    let [Change::Update(patch)] = changes.as_slice() else {
+        return Err(internal("extension assignment did not return one patch"));
+    };
+    let patch: Fields = patch
+        .iter()
+        .map(|(key, value)| (key.clone(), declarations::as_json(value)))
+        .collect();
+    declarations::extensions::check_change(&[binding], &patch, base.is_some())?;
+    update(space, kind, item, patch, Fields::new(), None, base, false)
+}
+
 pub(super) fn update(
     space: &Space,
     kind: &Kind,
     item: &mut Working,
     fields: Fields,
+    owned: Fields,
     body: Option<&str>,
     base: Option<u64>,
+    calls_owner: bool,
 ) -> Result<()> {
     check_base(kind, item, base, |key| fields.contains_key(key))?;
     let original =
         std::str::from_utf8(&item.bytes[..item.row.head.prefix as usize]).map_err(internal)?;
     let owner = kind.id.split_once('.').expect("qualified kind").0;
-    let previous = space
-        .has_refusals(kind.compiled, owner, "change")
+    let previous = (calls_owner && space.has_refusals(kind.compiled, owner, "change"))
         .then(|| item.row.fields.clone());
-    declarations::apply_fields(&kind.fields, &mut item.row.fields, fields.clone(), false)?;
+    declarations::apply_fields(&kind.fields, &mut item.row.fields, owned, false)?;
+    declarations::extensions::apply(&fields, &mut item.row.fields);
     let changed = body.map(records::escape_body);
     let prefix = declarations::write_item(original, &fields, changed.as_deref(), kind)?;
     if let Some(previous) = previous {
