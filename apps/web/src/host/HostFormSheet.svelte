@@ -2,11 +2,12 @@
   /**
    * Generic derived form and confirmation sheet for any declared kind operation.
    * Supports `text`, `long text`, `url`, `date`, `time`, `when`, `choice`, `yes/no`,
-   * typed `list(...)` / `tags`, and validated `repeat` (RRULE) inputs.
+   * typed `list(...)` / `tags` (preserving element types), and validated `repeat` (RRULE) inputs.
    */
   import { Button, Sheet } from "@calternal/ui";
   import { humanize, validateRrule } from "./format";
 
+  /** One typed field descriptor rendered by [`HostFormSheet`]. */
   export interface FormFieldSpec {
     name: string;
     label: string;
@@ -47,8 +48,48 @@
     return f.type === "tags" || f.type.startsWith("list(") || Boolean(f.itemType);
   }
 
+  function listElementType(f: FormFieldSpec): string {
+    if (f.itemType) return f.itemType;
+    if (f.type.startsWith("list(") && f.type.endsWith(")")) {
+      return f.type.slice(5, -1).trim();
+    }
+    return "text";
+  }
+
+  function choicesFor(f: FormFieldSpec): string[] {
+    if (f.choices?.length) return f.choices;
+    if (f.type.startsWith("choice(") && f.type.endsWith(")")) {
+      return f.type
+        .slice(7, -1)
+        .split(/[,|]/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+    }
+    return [];
+  }
+
   function isChoiceField(f: FormFieldSpec): boolean {
-    return Boolean(f.choices?.length) || f.type.startsWith("choice(");
+    return choicesFor(f).length > 0 || f.type.startsWith("choice(");
+  }
+
+  function parseListElement(raw: string, elType: string, label: string): { ok: true; value: unknown } | { ok: false; error: string } {
+    if (elType === "number" || elType.startsWith("number(")) {
+      const n = Number(raw);
+      if (Number.isNaN(n)) return { ok: false, error: `${label} items must be numbers.` };
+      return { ok: true, value: n };
+    }
+    if (elType === "yes/no") {
+      const lower = raw.toLowerCase();
+      if (lower === "yes" || lower === "true" || lower === "1") return { ok: true, value: true };
+      if (lower === "no" || lower === "false" || lower === "0") return { ok: true, value: false };
+      return { ok: false, error: `${label} items must be yes or no.` };
+    }
+    if (elType === "repeat") {
+      const err = validateRrule(raw);
+      if (err) return { ok: false, error: err };
+      return { ok: true, value: raw.toUpperCase() };
+    }
+    return { ok: true, value: raw };
   }
 
   $effect.pre(() => {
@@ -60,6 +101,8 @@
           textValues[f.name] = f.value.map((v) => String(v)).join(", ");
         } else if (f.value !== undefined && f.value !== null) {
           textValues[f.name] = String(f.value);
+        } else if (f.required && isChoiceField(f)) {
+          textValues[f.name] = choicesFor(f)[0] ?? "";
         } else {
           textValues[f.name] = "";
         }
@@ -74,6 +117,7 @@
 
     const out: Record<string, unknown> = {};
     for (const f of fields) {
+      const label = f.label || humanize(f.name);
       if (f.type === "yes/no") {
         const b = Boolean(boolValues[f.name]);
         if (!omitEmptyOptional || f.required || b) out[f.name] = b;
@@ -82,7 +126,7 @@
       const raw = (textValues[f.name] ?? "").trim();
       if (!raw) {
         if (f.required) {
-          error = `${f.label || humanize(f.name)} is required.`;
+          error = `${label} is required.`;
           return;
         }
         if (!omitEmptyOptional) out[f.name] = isListField(f) ? [] : null;
@@ -96,15 +140,25 @@
         }
         out[f.name] = raw.toUpperCase();
       } else if (isListField(f)) {
-        const items = raw
+        const elType = listElementType(f);
+        const parts = raw
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
-        if (items.length || !omitEmptyOptional) out[f.name] = items;
+        const typed: unknown[] = [];
+        for (const part of parts) {
+          const parsed = parseListElement(part, elType, label);
+          if (!parsed.ok) {
+            error = parsed.error;
+            return;
+          }
+          typed.push(parsed.value);
+        }
+        if (typed.length || !omitEmptyOptional) out[f.name] = typed;
       } else if (f.type === "number" || f.type.startsWith("number(")) {
         const n = Number(raw);
         if (Number.isNaN(n)) {
-          error = `${f.label || humanize(f.name)} must be a number.`;
+          error = `${label} must be a number.`;
           return;
         }
         out[f.name] = n;
@@ -156,9 +210,10 @@
               required={f.required}
             ></textarea>
           {:else if isChoiceField(f)}
+            {@const opts = choicesFor(f)}
             <select name={f.name} bind:value={textValues[f.name]} required={f.required}>
               {#if !f.required}<option value="">—</option>{/if}
-              {#each f.choices ?? [] as choice (choice)}
+              {#each opts as choice (choice)}
                 <option value={choice}>{humanize(choice)}</option>
               {/each}
             </select>
@@ -207,7 +262,7 @@
           {:else}
             <input
               name={f.name}
-              type={f.type === "url" ? "url" : f.type === "number" ? "number" : "text"}
+              type={f.type === "url" ? "url" : f.type === "number" || f.type.startsWith("number(") ? "number" : "text"}
               bind:value={textValues[f.name]}
               required={f.required}
             />
