@@ -50,6 +50,7 @@
   const primaryActions = $derived(itemPrimaryActions(mergedRow, kind));
   const canEdit = $derived(kind.editable === "outside" || "change" in kind.operations);
   const canRemove = $derived(kind.editable === "outside" || "remove" in kind.operations);
+  const detailReady = $derived(detail !== null && detail.version === row.version);
 
   const fieldEntries = $derived.by(() => {
     const seen = new Set<string>();
@@ -97,7 +98,15 @@
       </button>
     {/each}
     {#if canEdit && onedit}
-      <button type="button" class="act" onclick={() => onedit(mergedRow, detail, kind)}>
+      <button
+        type="button"
+        class="act"
+        data-edit-item
+        disabled={!detailReady}
+        aria-busy={!detailReady ? "true" : undefined}
+        title={!detailReady ? "Loading item details…" : undefined}
+        onclick={() => detailReady && detail && onedit(mergedRow, detail, kind)}
+      >
         <Icon name="edit" inline />
         <span>Edit</span>
       </button>
@@ -157,8 +166,9 @@
     cursor: pointer;
     transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out);
   }
-  .act:hover { background: var(--hover); }
-  .act:active { scale: var(--press-scale); }
+  .act:hover:not(:disabled) { background: var(--hover); }
+  .act:active:not(:disabled) { scale: var(--press-scale); }
+  .act:disabled { opacity: 0.45; cursor: default; }
   .act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .act.primary { background: var(--accent-soft); color: var(--accent); }
   .act.danger { color: var(--danger); }

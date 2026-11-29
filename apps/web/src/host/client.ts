@@ -427,6 +427,7 @@ export class LiveClient {
             groups: frame.groups ?? [],
             totals: frame.totals ?? {},
             namedTotals: frame.namedTotals ?? {},
+            namedTotalErrors: frame.namedTotalErrors ?? {},
           });
         }
         return;
