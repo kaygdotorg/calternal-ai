@@ -8,11 +8,14 @@ use std::{
 use tokio::net::TcpListener;
 use tower_http::services::{ServeDir, ServeFile};
 
+/// Start a loopback preview using its localhost origin or one exact HTTPS origin
+/// for the browser router and passkey verifier.
 pub(super) async fn serve(
     root: &Path,
     web: &Path,
     bundles: &[String],
     port: Option<u16>,
+    origin: Option<&str>,
 ) -> CliResult<()> {
     if bundles.is_empty() {
         return Err("Supply at least one local plugin bundle directory.".into());
@@ -55,8 +58,8 @@ pub(super) async fn serve(
             break listener;
         }
     };
-    let origin = format!("http://localhost:{}", listener.local_addr()?.port());
-    let config = AuthConfig::new(&origin)?;
+    let config = preview_auth(origin, listener.local_addr()?.port())?;
+    let origin = config.origin_header();
     let (host, auth) = open_host(root.clone(), &config).await?;
     let host = host.with_development_plugins(plugins);
     let (host, engine) = attach_runs(host, &root).await?;
@@ -92,6 +95,53 @@ pub(super) async fn serve(
         engine.cleanup().await?;
     }
     Ok(())
+}
+
+fn preview_auth(origin: Option<&str>, port: u16) -> CliResult<AuthConfig> {
+    let Some(origin) = origin else {
+        return Ok(AuthConfig::new(&format!("http://localhost:{port}"))?);
+    };
+    const HTTPS_ORIGIN: &str = "https://chat-preview.calternal.cloud";
+    let config = AuthConfig::new(origin)?;
+    if config.origin.port() == Some(0)
+        || config.origin.scheme() != "https"
+        || config.rp_id != "chat-preview.calternal.cloud"
+        || (origin != config.origin_header() && origin != format!("{HTTPS_ORIGIN}:443"))
+    {
+        return Err("Use --origin https://chat-preview.calternal.cloud[:PORT].".into());
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_auth;
+
+    #[test]
+    fn preview_has_one_exact_browser_origin() {
+        let local = preview_auth(None, 24317).unwrap();
+        assert_eq!(local.origin_header(), "http://localhost:24317");
+        assert_eq!(local.rp_id, "localhost");
+        for (input, expected) in [
+            ("https://chat-preview.calternal.cloud", "https://chat-preview.calternal.cloud"),
+            ("https://chat-preview.calternal.cloud:443", "https://chat-preview.calternal.cloud"),
+            ("https://chat-preview.calternal.cloud:8443", "https://chat-preview.calternal.cloud:8443"),
+        ] {
+            let config = preview_auth(Some(input), 24319).unwrap();
+            assert_eq!(config.origin_header(), expected);
+            assert_eq!(config.rp_id, "chat-preview.calternal.cloud");
+        }
+        for invalid in [
+            "http://localhost:24319",
+            "https://other.calternal.cloud",
+            "https://chat-preview.calternal.cloud:0",
+            "https://chat-preview.calternal.cloud/",
+            "https://chat-preview.calternal.cloud?x",
+            "https://*.calternal.cloud",
+        ] {
+            assert!(preview_auth(Some(invalid), 24319).is_err(), "{invalid}");
+        }
+    }
 }
 
 fn write_code(path: PathBuf, code: String) -> std::io::Result<()> {
