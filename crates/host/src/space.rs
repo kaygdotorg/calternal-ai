@@ -59,6 +59,7 @@ pub(crate) struct Space {
     pub(crate) pending_dir: Folder,
     pub(crate) rows: BTreeMap<Uuid, Row>,
     pub(crate) plugins: BTreeMap<String, Plugin>,
+    pub(crate) refusal_policy: declarations::refusals::Policy,
     pub(crate) browser_catalog: OnceLock<Value>,
     pub(crate) live: crate::live::Hub,
     pub(crate) runs: crate::runs::Runs,
@@ -143,6 +144,7 @@ impl Space {
             }
         };
         let mut space = Self {
+            refusal_policy: declarations::refusals::Policy::open(&db)?,
             db,
             files,
             pending_dir: Folder::open_existing(&pending).map_err(internal)?,
@@ -351,6 +353,7 @@ impl Space {
             } else {
                 declarations::browser::describe(self, actor)
             }),
+            "s.refusals.set" => self.set_refusal(actor, call.input),
             "s.query" => crate::query::query(self, actor, decode(call.input)?),
             "s.read" => crate::query::read(self, actor, decode(call.input)?),
             "s.state" => {

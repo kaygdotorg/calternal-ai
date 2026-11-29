@@ -49,14 +49,9 @@ pub struct Total {
     pub field: Option<String>,
 }
 
-/// One collection view, with column expressions retained as whole source strings.
-#[derive(Clone, Debug)]
-pub struct CollectionView {
-    /// The declared view name, including the chart style where present.
-    pub kind: String,
-    /// Ordered view arguments, split only at top-level commas.
-    pub columns: Vec<String>,
-}
+pub(super) mod bind;
+mod view;
+pub use view::{BoardMove, CollectionView, ColumnSource, ViewColumn};
 
 /// A compiled collection declaration.
 #[derive(Clone, Debug)]
@@ -168,54 +163,7 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
             "views" => {
                 entry.block()?;
                 for view in sections(entry.children, entry.line.depth + 1)? {
-                    view.alone()?;
-                    if !matches!(
-                        view.key,
-                        "list"
-                            | "table"
-                            | "board"
-                            | "gallery"
-                            | "calendar"
-                            | "timeline"
-                            | "chart"
-                            | "chart line"
-                            | "chart bar"
-                            | "map"
-                            | "folders"
-                            | "compact"
-                            | "strip"
-                    ) {
-                        return Err(view
-                            .line
-                            .site
-                            .error(format!("Unknown collection view {}", view.key)));
-                    }
-                    if view.value.is_empty() {
-                        return Err(view.site.error("Give the view its columns or fields"));
-                    }
-                    let columns = view.line.parts(view.value)?;
-                    if matches!(
-                        view.key,
-                        "list"
-                            | "table"
-                            | "board"
-                            | "compact"
-                            | "strip"
-                            | "gallery"
-                            | "map"
-                            | "folders"
-                    ) {
-                        for &(value, _) in &columns {
-                            view.expression(value)?;
-                        }
-                    }
-                    result.compiled_views.push(CollectionView {
-                        kind: view.key.into(),
-                        columns: columns
-                            .into_iter()
-                            .map(|(value, _)| value.to_owned())
-                            .collect(),
-                    });
+                    result.compiled_views.push(view::parse(&view)?);
                     result.views.push(view.directive()?);
                 }
                 if result.views.is_empty() {

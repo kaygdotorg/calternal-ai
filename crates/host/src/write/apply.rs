@@ -9,6 +9,7 @@ pub(super) fn apply(
     change: Change,
     now: i64,
 ) -> Result<(&'static str, Option<String>)> {
+    let owner = kind.id.split_once('.').expect("qualified kind").0;
     let head = &mut item.row.head;
     match change {
         Change::Update {
@@ -41,13 +42,21 @@ pub(super) fn apply(
         Change::Remove { .. } => {
             if head.author != actor.account.to_string() {
                 operation(kind, actor, "remove", None)?;
+                space.check_refusals(
+                    owner,
+                    kind.compiled,
+                    "remove",
+                    Some(&item.row.fields),
+                    &Fields::new(),
+                    None,
+                )?;
             }
             item.retired = true;
             Ok(("remove", None))
         }
         Change::Append { record, .. } => {
             operation(kind, actor, "append record", None)?;
-            let (_, row, bytes) = records::make_append(space, head, actor, record, now, None)?;
+            let (_, row, bytes) = records::make_append(space, &item.row, actor, record, now, None)?;
             let anchor = row.anchor.clone();
             item.records.push(row);
             item.bytes.extend_from_slice(&bytes);
@@ -58,6 +67,9 @@ pub(super) fn apply(
             let index = record_index(&item.records, &anchor)?;
             let previous = &item.records[index];
             records::can_edit(kind, actor, previous, now)?;
+            let inputs = space
+                .has_refusals(kind.compiled, owner, "change record")
+                .then(|| record.refusal_inputs());
             let (row, bytes, _) = records::encode(
                 space,
                 kind,
@@ -72,6 +84,16 @@ pub(super) fn apply(
                 (previous.offset, previous.ordinal),
                 now,
             )?;
+            if let Some((inputs, body)) = inputs {
+                space.check_refusals(
+                    owner,
+                    kind.compiled,
+                    "change record",
+                    Some(&item.row.fields),
+                    &inputs,
+                    body.as_deref(),
+                )?;
+            }
             replace_record(item, index, &bytes);
             item.records[index] = row;
             Ok(("change record", Some(anchor)))

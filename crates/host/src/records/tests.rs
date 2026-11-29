@@ -64,8 +64,15 @@ impl Fixture {
             fields: Fields::new(),
             body: Some(MESSAGE.to_owned()),
         };
-        let (next, record, bytes) =
-            make_append(&self.space, head, &self.actor, input, at, Some(&receipt)).unwrap();
+        let (next, record, bytes) = make_append(
+            &self.space,
+            self.space.row(head.id).unwrap(),
+            &self.actor,
+            input,
+            at,
+            Some(&receipt),
+        )
+        .unwrap();
         (append_result(&next, &record), bytes)
     }
 
@@ -79,8 +86,15 @@ impl Fixture {
             .receipt(&self.scope(), Some(GESTURE), REQUEST)
             .unwrap()
             .unwrap();
-        let (next, record, bytes) =
-            make_append(&self.space, head, &self.actor, input, at, Some(&receipt)).unwrap();
+        let (next, record, bytes) = make_append(
+            &self.space,
+            self.space.row(head.id).unwrap(),
+            &self.actor,
+            input,
+            at,
+            Some(&receipt),
+        )
+        .unwrap();
         super::append::Pending {
             stopped_run: None,
             deliveries: Default::default(),
@@ -222,7 +236,7 @@ fn the_author_can_edit_only_inside_the_declared_window() {
     let kind = f.space.kind(&head.kind).unwrap();
     let (_, record, _) = make_append(
         &f.space,
-        &head,
+        f.space.row(head.id).unwrap(),
         &f.actor,
         Input {
             fields: Fields::new(),
@@ -430,7 +444,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
             .unwrap();
         let (next, record, bytes) = make_append(
             &f.space,
-            &head,
+            f.space.row(head.id).unwrap(),
             &f.actor,
             input,
             calternal_types::now_ms(),

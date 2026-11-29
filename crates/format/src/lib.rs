@@ -17,17 +17,18 @@ mod repeat;
 mod value;
 
 pub use definition::{
-    AgentRule, AgentRules, ChangeRight, CheckboxMapping, Collection, CollectionView,
-    ComposerBindings, DavComponent, DavMapping, DavProperty, Directive, Editability, Extension,
-    ExtensionPage, Fill, FillBinding, InstallOptions, ItemForm, Kind, KindExtension, KindSelector,
-    LineClaim, LineForm, Manifest, PageEntry, Plugin, PluginFile, Program, ReadAudience, Refusal,
-    RefusalCall, RefusalMatch, Rights, ShareSource, Sidebar, SidebarEntry, SidebarExtension, Slot,
-    Sort, Source, Total, evaluate_refusals, parse_agent_rules, parse_plugin,
+    AgentRule, AgentRules, BoardMove, ChangeRight, CheckboxMapping, Collection, CollectionView,
+    ColumnSource, ComposerBindings, DavComponent, DavMapping, DavProperty, Directive, Editability,
+    Extension, ExtensionPage, Fill, FillBinding, InstallOptions, ItemForm, Kind, KindExtension,
+    KindSelector, LineClaim, LineForm, Manifest, PageEntry, Plugin, PluginFile, ProfileNavigation,
+    Program, ReadAudience, RecordSection, Refusal, RefusalCall, RefusalMatch, Rights, RowEntry,
+    RowRole, ShareSource, Sidebar, SidebarEntry, SidebarExtension, Slot, Sort, Source, Total,
+    ViewColumn, evaluate_refusals, parse_agent_rules, parse_plugin, parse_profile_navigation,
 };
 pub use expr::{
     EvalContext, Expression, QueryRowContext, Row, evaluate, evaluate_bounded, parse_expression,
 };
-pub use field::{Field, FieldType};
+pub use field::{Choice, Field, FieldType, ordered as ordered_fields};
 pub use item::{Item, Record, parse_item, parse_records, write_item};
 pub use note_lines::{LineItem, NoteLine, scan_note_lines};
 pub use operation::{

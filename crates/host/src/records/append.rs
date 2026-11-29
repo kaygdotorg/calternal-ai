@@ -2,7 +2,7 @@
 use super::{Input, Record, Signature, encode, link, seal};
 use crate::internal;
 use crate::reactions::{Batch, Observations};
-use crate::space::{Head, Receipt, Space};
+use crate::space::{Head, Receipt, Row, Space};
 use calternal_types::{Actor, Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ pub(crate) fn append(
     }
     let file = writable(&read, initial)?;
     let end = head.length;
-    let (next, record, bytes) = make_append(space, &head, actor, input, now, receipt)?;
+    let (next, record, bytes) = make_append(space, space.row(head.id)?, actor, input, now, receipt)?;
     let output = append_result(&next, &record);
     let deliveries = observations
         .map(|plan| plan.append(space, &next, &record))
@@ -292,13 +292,18 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
 /// Plan an authenticated append against the prior ledger head.
 pub(crate) fn make_append(
     space: &Space,
-    head: &Head,
+    row: &Row,
     actor: &Actor,
     input: Input,
     now: i64,
     receipt: Option<&Receipt>,
 ) -> Result<(Head, Record, Vec<u8>)> {
+    let head = &row.head;
     let kind = space.kind(&head.kind)?;
+    let owner = head.kind.split_once('.').expect("qualified kind").0;
+    let inputs = space
+        .has_refusals(kind.compiled, owner, "append record")
+        .then(|| input.refusal_inputs());
     let (mut record, mut bytes, writer) = encode(
         space,
         &kind,
@@ -308,6 +313,16 @@ pub(crate) fn make_append(
         (head.length, head.version + 1),
         now,
     )?;
+    if let Some((inputs, body)) = inputs {
+        space.check_refusals(
+            owner,
+            kind.compiled,
+            "append record",
+            Some(&row.fields),
+            &inputs,
+            body.as_deref(),
+        )?;
+    }
     if let Some(receipt) = receipt {
         record.anchor = seal::key_anchor(
             space,

@@ -65,6 +65,13 @@ pub(crate) struct Input {
     body: Option<String>,
 }
 
+impl Input {
+    /// Submitted fields before stored defaults or preceding record values.
+    pub(crate) fn refusal_inputs(&self) -> (Fields, Option<String>) {
+        (self.fields.clone(), self.body.clone())
+    }
+}
+
 impl Space {
     pub(crate) fn records(&self, item: Uuid) -> Result<Vec<Record>> {
         self.records_limited(item, -1)

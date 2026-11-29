@@ -26,6 +26,12 @@ pub struct Operation {
     pub condition: Option<Expression>,
     /// UI placement names such as menu, swipe and primary.
     pub placements: Vec<String>,
+    /// Declared display label, if one replaces the operation name.
+    pub label: Option<String>,
+    /// Declared icon token.
+    pub icon: Option<String>,
+    /// Whether the author explicitly supplied a built-in field list.
+    pub explicit_fields: bool,
     /// Typed input declaration for coded operations and slot bindings.
     pub inputs: BTreeMap<String, Field>,
     pub(crate) site: Site,
@@ -142,6 +148,11 @@ pub struct Assignment {
 }
 
 impl Operation {
+    /// Coded inputs in declaration order. Sorting is bounded by schema size.
+    pub fn ordered_inputs(&self) -> impl Iterator<Item = (&String, &Field)> {
+        crate::field::ordered(&self.inputs)
+    }
+
     /// Whether the operation requires the server's plugin process.
     pub fn is_coded(&self) -> bool {
         matches!(self.form, OperationForm::Code)
@@ -215,6 +226,13 @@ impl Operation {
 }
 
 impl Kind {
+    /// Declared operations in source order. Implicit operations are separate.
+    pub fn ordered_operations(&self) -> impl Iterator<Item = &Operation> {
+        let mut operations: Vec<_> = self.operations.values().collect();
+        operations.sort_by_key(|operation| operation.site.line);
+        operations.into_iter()
+    }
+
     /// Default add, change and remove actions absent from an outside-editable
     /// kind's explicit operation list. These reuse the format's operation parser.
     pub fn implicit_operations(&self) -> impl Iterator<Item = Operation> + '_ {
