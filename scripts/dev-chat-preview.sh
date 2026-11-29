@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# Deploy the persistent, loopback-only Chat preview on the developer VM.
+# Deploy the localhost or VPN HTTPS Chat preview on the developer VM.
 set -euo pipefail
 umask 077
 
 checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-root="$HOME/Developer/lanes/chat-preview"
-unit=calternal-chat-preview.service
-port=24317
 
 if [[ ${1:-} == --build-release && $# == 2 ]]; then
     release=$2
@@ -31,19 +28,52 @@ if [[ ${1:-} == --build-release && $# == 2 ]]; then
     cp -R plugins-v2/{calternal-chat,calternal-chat-claude-code,calternal-reading-list,calternal-tasks} "$release/"
     printf 'CALTERNAL_WORKER_BWRAP=%s\nCALTERNAL_WORKER_NODE=%s\nCALTERNAL_RUN_IMAGE=%s\n' \
         "$(command -v bwrap)" "$(command -v node)" "$image_id" >"$release/runtime.env"
+    if [[ ${PREVIEW_HTTPS_RELEASE:-} == 1 ]]; then
+        ln -s "$(command -v caddy)" "$release/caddy"
+    fi
     exit
 fi
+
+instance=chat-preview
+port=24317
+origin_args=
+export PREVIEW_HTTPS_RELEASE=0
+case "${1:-}" in
+    "") ;;
+    --https)
+        source "$checkout/scripts/chat-preview-tls.sh"
+        instance=chat-preview-https
+        port=24319
+        origin_args=" --origin $preview_origin"
+        PREVIEW_HTTPS_RELEASE=1
+        shift
+        ;;
+esac
 if (( $# )); then
-    printf 'Usage: %s\n' "$0" >&2
+    printf 'Usage: %s [--https]\n' "$0" >&2
     exit 2
+fi
+root="$HOME/Developer/lanes/$instance"
+unit="calternal-$instance.service"
+unit_root="%h/Developer/lanes/$instance"
+units=("$unit")
+if (( PREVIEW_HTTPS_RELEASE )); then
+    proxy_unit="calternal-$instance-proxy.service"
+    units+=("$proxy_unit")
 fi
 
 mkdir -p "$root/build" "$root/data" "$HOME/.config/systemd/user"
 exec 9>"$root/deploy.lock"
 flock 9
-if ! systemctl --user is-active --quiet "$unit" && [[ -n $(ss -Hln "sport = :$port") ]]; then
-    printf 'Preview port %s is already in use.\n' "$port" >&2
-    exit 1
+check_port() {
+    if ! systemctl --user is-active --quiet "$1" && [[ -n $(ss -Hln "sport = :$2") ]]; then
+        printf 'Preview port %s is already in use.\n' "$2" >&2
+        exit 1
+    fi
+}
+check_port "$unit" "$port"
+if (( PREVIEW_HTTPS_RELEASE )); then
+    check_port "$proxy_unit" "$preview_tls_port"
 fi
 
 release=$(mktemp -d "$root/build/release.XXXXXXXX")
@@ -68,28 +98,32 @@ discard_unpublished() {
     fi
 }
 trap discard_unpublished EXIT
-export CARGO_TARGET_DIR="$root/build/target"
+if (( PREVIEW_HTTPS_RELEASE )); then
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$checkout/target}"
+else
+    export CARGO_TARGET_DIR="$root/build/target"
+fi
 cd "$checkout"
 "$HOME/bin/lock-shared" nix develop --profile "$release/nix-shell" -c "$checkout/scripts/dev-chat-preview.sh" --build-release "$release"
 
-unit_path="$HOME/.config/systemd/user/$unit"
+unit_dir="$HOME/.config/systemd/user"
 previous=$(readlink "$root/current" || true)
-previous_unit="$release/previous.service"
-if [[ -e $unit_path || -L $unit_path ]]; then
-    cp -a -- "$unit_path" "$previous_unit"
-fi
-unit_tmp=$(mktemp "$unit_path.XXXXXXXX")
-cat >"$unit_tmp" <<'UNIT'
+for name in "${units[@]}"; do
+    if [[ -e $unit_dir/$name || -L $unit_dir/$name ]]; then
+        cp -a -- "$unit_dir/$name" "$release/previous-$name"
+    fi
+done
+cat >"$release/$unit" <<UNIT
 [Unit]
 Description=Calternal Chat development preview
 After=network.target
 
 [Service]
-WorkingDirectory=%h/Developer/lanes/chat-preview
+WorkingDirectory=$unit_root
 Environment=PATH=/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin
-Environment=CALTERNAL_WORKER_SDK=%h/Developer/lanes/chat-preview/current/sdk
-EnvironmentFile=%h/Developer/lanes/chat-preview/current/runtime.env
-ExecStart=%h/Developer/lanes/chat-preview/current/calternal-host preview-serve %h/Developer/lanes/chat-preview/data %h/Developer/lanes/chat-preview/current/web %h/Developer/lanes/chat-preview/current/calternal-chat %h/Developer/lanes/chat-preview/current/calternal-chat-claude-code %h/Developer/lanes/chat-preview/current/calternal-reading-list %h/Developer/lanes/chat-preview/current/calternal-tasks 24317
+Environment=CALTERNAL_WORKER_SDK=$unit_root/current/sdk
+EnvironmentFile=$unit_root/current/runtime.env
+ExecStart=$unit_root/current/calternal-host preview-serve $unit_root/data $unit_root/current/web $unit_root/current/calternal-chat $unit_root/current/calternal-chat-claude-code $unit_root/current/calternal-reading-list $unit_root/current/calternal-tasks $port$origin_args
 Restart=on-failure
 RestartSec=3
 UMask=0077
@@ -97,46 +131,93 @@ UMask=0077
 [Install]
 WantedBy=default.target
 UNIT
+if (( PREVIEW_HTTPS_RELEASE )); then
+    preview_caddyfile "$port" >"$release/Caddyfile"
+    cat >"$release/$proxy_unit" <<UNIT
+[Unit]
+Description=TLS proxy for the Calternal Chat development preview
+After=network.target $unit
+Wants=$unit
+
+[Service]
+WorkingDirectory=$unit_root
+ExecStart=$unit_root/current/caddy run --config $unit_root/current/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=3
+UMask=0077
+
+[Install]
+WantedBy=default.target
+UNIT
+fi
 publish() {
-    ln -s "$1" "$root/.current.$$"
-    mv -Tf "$root/.current.$$" "$root/current"
+    ln -s "$1" "$root/.current.$$" &&
+        mv -Tf "$root/.current.$$" "$root/current"
 }
-# The worker lazily opens its SDK from current, so stop before moving the link.
-systemctl --user stop "$unit"
-mv -f "$unit_tmp" "$unit_path"
-if systemctl --user daemon-reload && publish "$release" && systemctl --user start "$unit"; then
+# The worker and proxy open files from current, so stop before moving the link.
+systemctl --user stop "${units[@]}"
+install_units() {
+    local name staged
+    for name in "${units[@]}"; do
+        staged=$(mktemp "$unit_dir/$name.XXXXXXXX") || return 1
+        if ! install -m 600 "$release/$name" "$staged" || ! mv -f "$staged" "$unit_dir/$name"; then
+            rm -f -- "$staged"
+            return 1
+        fi
+    done
+}
+preview_ready() {
+    systemctl --user is-active --quiet "$unit" &&
+        curl -fsS --max-time 1 "http://localhost:$port/v1/auth/status" >/dev/null 2>&1 &&
+        { (( ! PREVIEW_HTTPS_RELEASE )) ||
+            { systemctl --user is-active --quiet "$proxy_unit" &&
+                curl -fsS --max-time 2 --noproxy '*' "$preview_origin/v1/auth/status" >/dev/null 2>&1; }; }
+}
+if install_units && systemctl --user daemon-reload && publish "$release" &&
+    systemctl --user start "${units[@]}"; then
     for _ in {1..40}; do
-        if systemctl --user is-active --quiet "$unit" &&
-            curl -fsS --max-time 1 "http://localhost:$port/v1/auth/status" >/dev/null 2>&1; then
-            systemctl --user enable "$unit"
-            rm -f -- "$previous_unit"
+        if preview_ready; then
+            systemctl --user enable "${units[@]}"
+            for name in "${units[@]}"; do
+                rm -f -- "$release/previous-$name"
+            done
             for old in "$root"/build/release.*; do
                 if [[ -d $old && ! -L $old && $old != "$release" && $old != "$previous" ]]; then
                     discard_release "$old"
                 fi
             done
-            printf 'ssh -L %s:127.0.0.1:%s claude@calternal-dev-01-compute02\n' "$port" "$port"
-            printf 'Address http://localhost:%s/host\n' "$port"
+            if (( PREVIEW_HTTPS_RELEASE )); then
+                printf 'Address %s/host\n' "$preview_origin"
+            else
+                printf 'ssh -L %s:127.0.0.1:%s claude@calternal-dev-01-compute02\n' "$port" "$port"
+                printf 'Address http://localhost:%s/host\n' "$port"
+            fi
             printf 'First-owner code file %s/data/first-owner-code\n' "$root"
             exit
         fi
         sleep 1
     done
 fi
-systemctl --user stop "$unit"
-if [[ -e $previous_unit || -L $previous_unit ]]; then
-    mv -f -- "$previous_unit" "$unit_path"
-else
-    rm -f -- "$unit_path"
-fi
+systemctl --user stop "${units[@]}"
+for name in "${units[@]}"; do
+    if [[ -e $release/previous-$name || -L $release/previous-$name ]]; then
+        mv -f -- "$release/previous-$name" "$unit_dir/$name"
+    else
+        rm -f -- "$unit_dir/$name"
+    fi
+done
 if [[ -n $previous ]]; then
     publish "$previous"
 elif [[ -L $root/current ]]; then
     unlink "$root/current"
 fi
 systemctl --user daemon-reload
-if [[ -n $previous && -e $unit_path ]]; then
-    systemctl --user start "$unit"
+if [[ -n $previous ]]; then
+    for name in "${units[@]}"; do
+        if [[ -e $unit_dir/$name ]]; then
+            systemctl --user start "$name"
+        fi
+    done
 fi
 printf 'Preview did not start. Inspect journalctl --user -u %s.\n' "$unit" >&2
 exit 1
