@@ -82,29 +82,6 @@ async fn exact_owner_approval_is_required_for_install_and_update() {
     );
     apply(reviewed_update["approval"].clone()).await.unwrap();
 
-    let reopened = Arc::new(
-        Host::new(f._root.path().into(), f.auth.clone(), 7)
-            .unwrap()
-            .with_plugin_sources([(plugin.into(), path.to_owned())]),
-    );
-    let reviewed = reopened
-        .trusted_call(
-            owner.clone(),
-            f.space,
-            Call {
-                call: "s.plugins.inspect".into(),
-                input: json!({"plugin":plugin}),
-                idempotency_key: None,
-                slot_selection: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        reviewed["current"]["destinations"],
-        json!(["other.example.com"])
-    );
-
     write_manifest(&first);
     apply(inspect().await.unwrap()["approval"].clone())
         .await
@@ -116,5 +93,32 @@ async fn exact_owner_approval_is_required_for_install_and_update() {
             .unwrap_err()
             .code,
         ErrorCode::Conflict
+    );
+
+    let space = f.space;
+    let auth = f.auth.clone();
+    let root = f._root.path().to_owned();
+    drop(f.host);
+    let reopened = Arc::new(
+        Host::new(root, auth, 7)
+            .unwrap()
+            .with_plugin_sources([(plugin.into(), path.to_owned())]),
+    );
+    let reviewed = reopened
+        .trusted_call(
+            owner.clone(),
+            space,
+            Call {
+                call: "s.plugins.inspect".into(),
+                input: json!({"plugin":plugin}),
+                idempotency_key: None,
+                slot_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reviewed["current"]["destinations"],
+        json!(["api.example.com"])
     );
 }
