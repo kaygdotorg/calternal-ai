@@ -156,8 +156,19 @@ publish() {
     ln -s "$1" "$root/.current.$$" &&
         mv -Tf "$root/.current.$$" "$root/current"
 }
+stop_installed_units() {
+    local name installed=()
+    for name in "${units[@]}"; do
+        if [[ -e $unit_dir/$name || -L $unit_dir/$name ]]; then
+            installed+=("$name")
+        fi
+    done
+    if (( ${#installed[@]} )); then
+        systemctl --user stop "${installed[@]}"
+    fi
+}
 # The worker and proxy open files from current, so stop before moving the link.
-systemctl --user stop "${units[@]}"
+stop_installed_units
 install_units() {
     local name staged
     for name in "${units[@]}"; do
@@ -201,7 +212,7 @@ if install_units && systemctl --user daemon-reload && publish "$release" &&
         sleep 1
     done
 fi
-systemctl --user stop "${units[@]}"
+stop_installed_units
 for name in "${units[@]}"; do
     if [[ -e $release/previous-$name || -L $release/previous-$name ]]; then
         mv -f -- "$release/previous-$name" "$unit_dir/$name"
