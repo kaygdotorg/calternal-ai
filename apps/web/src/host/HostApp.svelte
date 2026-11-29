@@ -506,9 +506,10 @@
           loneWidth="100%"
         >
           {#snippet renderBody(w)}
-            <HostWindowBody
-              win={w}
-              {session}
+            {#if session}
+              <HostWindowBody
+                win={w}
+                {session}
               {plugins}
               selectedId={wins.selected}
               {collectionResults}
@@ -532,9 +533,10 @@
               onstoprun={(id) => runCtrl.stopActiveRun(id)}
               onretryrun={(id) => runCtrl.retryRunStart(id)}
               ondismissrun={(id) => runCtrl.clearItemRun(id)}
-              oneditRecord={(id, rec) => session && (sheet = buildEditRecordSheet(session, id, rec))}
-              onremoveRecord={(id, rec) => session && (sheet = buildRemoveRecordSheet(session, id, rec))}
-            />
+                oneditRecord={(id, rec) => session && (sheet = buildEditRecordSheet(session, id, rec))}
+                onremoveRecord={(id, rec) => session && (sheet = buildRemoveRecordSheet(session, id, rec))}
+              />
+            {/if}
           {/snippet}
         </Canvas>
       {/if}
