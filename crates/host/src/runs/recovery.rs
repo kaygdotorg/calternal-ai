@@ -84,6 +84,7 @@ pub(crate) fn pending_account(db: &Connection) -> Result<Option<AccountId>> {
 
 /// Close orphaned runs while holding the space lock on first open.
 pub(crate) fn recover(space: &mut Space, owner: AccountId) -> Result<()> {
+    space.runs.recovery_waits = false;
     let pending = space
         .db
         .prepare_cached(
@@ -117,7 +118,10 @@ pub(crate) fn recover(space: &mut Space, owner: AccountId) -> Result<()> {
                 // the stopped run through its log and retain the notice error.
                 record_interruption(&space.db, id, &format!("{:?}", error.code))?;
             }
-            Err(error) if error.code == ErrorCode::Unavailable => break,
+            Err(error) if error.code == ErrorCode::Unavailable => {
+                space.runs.recovery_waits = true;
+                break;
+            }
             Err(error) => return Err(error),
         }
     }

@@ -36,9 +36,15 @@ pub(crate) struct Runs {
     pub(crate) start: Arc<AsyncMutex<()>>,
     entries: VecDeque<Arc<Run>>,
     pub(crate) logs: broadcast::Sender<()>,
+    recovery_waits: bool,
 }
 
 impl Runs {
+    /// Check if an orphan notice is waiting on queue capacity and start is idle.
+    pub(crate) fn recovery_ready(&self) -> bool {
+        self.recovery_waits && Arc::strong_count(&self.start) == 1
+    }
+
     fn find(&self, id: Uuid) -> Result<&Arc<Run>> {
         self.entries
             .iter()
@@ -112,6 +118,7 @@ impl Default for Runs {
             start: Arc::default(),
             entries: VecDeque::new(),
             logs: broadcast::channel(32).0,
+            recovery_waits: false,
         }
     }
 }
@@ -370,20 +377,7 @@ impl Host {
             return Ok(result);
         };
         let service = self.run_service()?;
-        // The launched run uses the account and fixed session target only.
-        // A revoked browser cannot publish a run that was still starting.
-        drop(self.admit_session(installation.as_ref()).await?);
-        let handle = service
-            .start(StartRun {
-                program,
-                space,
-                scope: RunScope::Session,
-                targets: vec![item],
-                actor: actor.clone(),
-            })
-            .await
-            .map_err(run_error)?;
-        let id = handle.id;
+        let id = Uuid::now_v7();
         let run = Arc::new(Run {
             grant: RunScopeGrant { id, space, item },
             actor: actor.clone(),
@@ -394,21 +388,40 @@ impl Host {
             stopped: AtomicBool::new(false),
             sends: AsyncMutex::default(),
         });
-        let publish = Arc::clone(&run);
         let result = json!({"id":id,"status":"running"});
         let stored = result.clone();
+        let pending = run.clone();
+        let host = self.clone();
+        let session = installation.clone();
+        // Bind the gesture and its run ID before launching any program.
+        self.run_storage(actor.clone(), space, move |storage| {
+            let _admission = host.admit_session_blocking(session.as_ref())?;
+            check_start_target(storage, &pending)?;
+            recovery::save_start(storage, &pending, &receipt, &stored)
+        }).await?;
+        let handle = service.start_reserved(id, StartRun {
+            program,
+            space,
+            scope: RunScope::Session,
+            targets: vec![item],
+            actor: actor.clone(),
+        }).await;
+        let handle = match handle {
+            Ok(handle) => handle,
+            Err(error) => {
+                recovery::finish(&self, &run, calternal_machine::protocol::ExitInfo {
+                    error: Some("The run could not start.".into()),
+                    ..Default::default()
+                }).await?;
+                return Err(run_error(error));
+            }
+        };
+        let publish = run.clone();
         let host = self.clone();
         if let Err(error) = self
             .run_storage(actor.clone(), space, move |storage| {
                 let _admission = host.admit_session_blocking(installation.as_ref())?;
-                let kind = &storage.row(item)?.head.kind;
-                if *kind != publish.target_kind {
-                    return Err(Error::conflict(
-                        "The run target changed kind during launch.",
-                    ));
-                }
-                storage.permits(&publish.actor, kind, false)?;
-                recovery::save_start(storage, &publish, &receipt, &stored)?;
+                check_start_target(storage, &publish)?;
                 storage.runs.entries.push_back(publish);
                 Ok(())
             })
@@ -419,6 +432,10 @@ impl Host {
             {
                 eprintln!("calternal-host: provisional run {id} termination: {error}");
             }
+            recovery::finish(&self, &run, calternal_machine::protocol::ExitInfo {
+                error: Some("The run lost access before it could start.".into()),
+                ..Default::default()
+            }).await?;
             return Err(error);
         }
         let exit = handle.wait_exit();
@@ -530,6 +547,14 @@ impl Host {
             .await
             .map_err(internal)?
     }
+}
+
+fn check_start_target(storage: &crate::space::Space, run: &Run) -> Result<()> {
+    let kind = &storage.row(run.grant.item)?.head.kind;
+    if *kind != run.target_kind {
+        return Err(Error::conflict("The run target changed kind during launch."));
+    }
+    storage.permits(&run.actor, kind, false)
 }
 
 fn run_error(error: RunError) -> Error {

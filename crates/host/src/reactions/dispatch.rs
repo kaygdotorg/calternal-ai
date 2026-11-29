@@ -72,7 +72,10 @@ impl Host {
             tokio::task::spawn_blocking(move || {
                 host.with_space(&owner, space, |storage| {
                     outbox::complete(&mut storage.db, &key, error)?;
-                    crate::runs::recovery::recover(storage, owner.account)
+                    if storage.runs.recovery_ready() {
+                        crate::runs::recovery::recover(storage, owner.account)?;
+                    }
+                    Ok(())
                 })
             })
             .await

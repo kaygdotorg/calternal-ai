@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS change_deliveries (
 CREATE INDEX IF NOT EXISTS change_deliveries_due ON change_deliveries(due);
 CREATE TABLE IF NOT EXISTS change_delivery_failures (
     seq INTEGER PRIMARY KEY, event TEXT NOT NULL, at INTEGER NOT NULL,
-    attempts INTEGER NOT NULL, reason TEXT NOT NULL
+    attempts INTEGER NOT NULL, reason TEXT NOT NULL,
+    plugin TEXT NOT NULL, selector TEXT NOT NULL, item TEXT NOT NULL
 );
 ";
 
@@ -155,7 +156,9 @@ pub(super) fn complete(db: &mut Connection, key: &str, error: Option<ErrorCode>)
 
 fn fail(tx: &Connection, key: &str, attempts: i64, reason: &str) -> Result<()> {
     tx.execute(
-        "INSERT INTO change_delivery_failures(event,at,attempts,reason) VALUES (?1,?2,?3,?4)",
+        "INSERT INTO change_delivery_failures(event,at,attempts,reason,plugin,selector,item)
+         SELECT event,?2,?3,?4,json_extract(data,'$.plugin'),json_extract(data,'$.selector'),
+            json_extract(data,'$.item') FROM change_deliveries WHERE event=?1",
         params![key, calternal_types::now_ms(), attempts, reason],
     )
     .map_err(internal)?;
