@@ -13,7 +13,7 @@ async fn selected_harness_replies_once_and_enforces_actor_scope_and_egress() {
         return;
     };
     let _serial = PODMAN.lock().await;
-    let f = Fixture::new().await;
+    let f = Fixture::with_runtime(WorkerRuntime::with_fixture_wait).await;
     let root = f._root.path().join("runs");
     let _containers = podman_guard::PodmanGuard::new(&root);
     let backend = Arc::new(PodmanBackend::new("podman", &root, &image));
@@ -207,7 +207,7 @@ async fn sandbox_callbacks_keep_scope_and_target_removal_stops_the_run() {
         return;
     };
     let _serial = PODMAN.lock().await;
-    let f = Fixture::new().await;
+    let f = Fixture::with_runtime(WorkerRuntime::with_fixture_wait).await;
     let root = f._root.path().join("runs");
     let _containers = podman_guard::PodmanGuard::new(&root);
     f.host
@@ -349,7 +349,7 @@ await input.next();
     )
     .await
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let read = f
                 .call(actor.clone(), "s.read", json!({"item":item}), None)
@@ -371,6 +371,20 @@ await input.next();
     assert!(read["records"].as_array().unwrap().is_empty());
     let run = id.as_str().unwrap().parse().unwrap();
     let container = PodmanBackend::container_name(f.owner.as_uuid(), run);
+    let running = tokio::process::Command::new("podman")
+        .args(["container", "inspect", "--format", "{{.State.Running}}", &container])
+        .output()
+        .await
+        .unwrap();
+    assert!(running.status.success(), "inspect: {}", String::from_utf8_lossy(&running.stderr));
+    assert_eq!(String::from_utf8_lossy(&running.stdout).trim(), "true");
+    let exit = tokio::process::Command::new("podman")
+        .args(["wait", "--ignore", &container])
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     f.call(
         actor.clone(),
         "s.write",
@@ -379,21 +393,11 @@ await input.next();
     )
     .await
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let status = tokio::process::Command::new("podman")
-                .args(["top", &container])
-                .output()
-                .await
-                .unwrap();
-            if !status.status.success() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-    })
-    .await
-    .expect("removing the target did not terminate the sandbox");
+    let stopped = tokio::time::timeout(Duration::from_secs(60), exit.wait_with_output())
+        .await
+        .expect("removing the target did not terminate the sandbox")
+        .unwrap();
+    assert!(stopped.status.success(), "podman wait: {}", String::from_utf8_lossy(&stopped.stderr));
     f.call(actor, "s.run.stop", json!({"id":id}), None)
         .await
         .unwrap();

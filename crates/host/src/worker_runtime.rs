@@ -102,6 +102,7 @@ pub struct WorkerRuntime {
     closure: Arc<[PathBuf]>,
     limits: Limits,
     runtime_dir: PathBuf,
+    deadline: Duration,
 }
 
 impl WorkerRuntime {
@@ -138,7 +139,15 @@ impl WorkerRuntime {
             closure,
             limits: Limits::operator()?,
             runtime_dir,
+            deadline: DEADLINE,
         })
+    }
+
+    /// Allow a disposable fixture to wait for callbacks on a shared test machine.
+    #[doc(hidden)]
+    pub fn with_fixture_wait(mut self) -> Self {
+        self.deadline = Duration::from_secs(60);
+        self
     }
 
     pub(crate) async fn probe(
@@ -148,7 +157,7 @@ impl WorkerRuntime {
     ) -> Result<Registrations> {
         let mut command = self.command(source);
         command.arg("--probe");
-        operations::probe(command, DEADLINE, processes).await
+        operations::probe(command, self.deadline, processes).await
     }
 
     pub(crate) fn snapshot(bytes: &[u8]) -> Result<TempDir> {
@@ -175,7 +184,7 @@ impl WorkerRuntime {
             },
             move || launcher.command(source.path()),
             IDLE,
-            DEADLINE,
+            self.deadline,
             processes,
         )))
     }

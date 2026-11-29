@@ -38,6 +38,10 @@ fn program(override_var: &str, executable: &str) -> PathBuf {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_runtime(std::convert::identity).await
+    }
+
+    async fn with_runtime(configure: impl FnOnce(WorkerRuntime) -> WorkerRuntime) -> Self {
         let root = tempfile::tempdir().unwrap();
         let auth_dir = root.path().join("auth");
         let auth = tokio::task::spawn_blocking(move || {
@@ -65,7 +69,7 @@ impl Fixture {
         let host = Arc::new(
             Host::new(root.path().into(), auth.clone(), 7)
                 .unwrap()
-                .with_worker_runtime(runtime),
+                .with_worker_runtime(configure(runtime)),
         );
         Self {
             _root: root,

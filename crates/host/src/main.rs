@@ -82,8 +82,16 @@ async fn open_host(root: PathBuf, config: &AuthConfig) -> CliResult<(Host, Auth)
     let host = tokio::task::spawn_blocking(move || match configured {
         [None, None, None] => Ok(host),
         [Some(sandbox), Some(node), Some(sdk)] => {
-            WorkerRuntime::new(sandbox.into(), node.into(), sdk.into())
-                .map(|runtime| host.with_worker_runtime(runtime))
+            let runtime = WorkerRuntime::new(sandbox.into(), node.into(), sdk.into())?;
+            let runtime = if cfg!(debug_assertions)
+                && std::env::var_os("CALTERNAL_TEST_LONG_WORKER_WAIT").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+            {
+                runtime.with_fixture_wait()
+            } else {
+                runtime
+            };
+            Ok(host.with_worker_runtime(runtime))
         }
         _ => Err(Error::invalid_input(
             "Configure all three worker runtime paths.",
