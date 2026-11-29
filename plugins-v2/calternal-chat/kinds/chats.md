@@ -20,6 +20,7 @@ state:
   pinned: yes/no, default no
   muted: yes/no, default no
   draft: long text
+read position: state.read through
 row: title title, leading people, unread
 page: records(mentions, attachments, quote quote)
 operations:
@@ -39,7 +40,6 @@ operations:
       harness: text
   change record: quote, mentions, attachments, within 48h
   remove record
-  mark read: set state.read through = ask
   pin: set state.pinned = yes, when not state.pinned, menu
   unpin: set state.pinned = no, when state.pinned, menu
   mute: set state.muted = yes, when not state.muted, menu

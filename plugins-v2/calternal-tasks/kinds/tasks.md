@@ -23,12 +23,14 @@ fields:
   next: = next(repeat, after: if(repeat from = "completion", first(completed, scheduled), scheduled))
 together:
   repeat, repeat from
-row: title, first date, priority
+row: title title, time first date, priority
 search: title, tags, body
 operations:
   add: title, scheduled, due, priority, tags, repeat, repeat from
   change
   done: set status = "done", set completed = now(), when is open, swipe, primary
+    label: "Done"
+    icon: check
   won't do: set status = "cancelled", when is open, menu
   schedule: set scheduled = ask, menu
 ---

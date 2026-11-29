@@ -315,6 +315,7 @@ struct QueryInput {
     state: Option<format::Fields>,
     records: Vec<format::Fields>,
     record_positions: BTreeMap<String, usize>,
+    state_revisions: BTreeMap<String, i64>,
     can_write: bool,
     has_code: bool,
 }
@@ -336,6 +337,7 @@ fn query_input(
     };
     let mut state = state_allowed.then(format::Fields::new);
     let mut record_positions = BTreeMap::new();
+    let mut state_revisions = BTreeMap::new();
     if let Some(state) = &mut state
         && !kind.state.is_empty()
     {
@@ -369,7 +371,9 @@ fn query_input(
                 continue;
             };
             let value: Value = serde_json::from_str(raw).map_err(internal)?;
-            if let Some(position) = position {
+            if let Some(position) = position
+                && field.field_type == Some(format::FieldType::Anchor)
+            {
                 let anchor = value
                     .as_str()
                     .ok_or_else(|| internal("invalid stored anchor"))?;
@@ -377,6 +381,10 @@ fn query_input(
                     anchor.to_owned(),
                     records.partition_point(|row| row.ordinal as i64 <= position),
                 );
+            }
+            if crate::declarations::composer::is_draft(&space.plugins[owner].manifest, kind.id, key)
+            {
+                state_revisions.insert(key.to_owned(), position.unwrap_or(0));
             }
             let schema = field.field_type.as_ref().expect("typed state field");
             let value = declarations::wire::decode(schema, &value)?;
@@ -389,6 +397,13 @@ fn query_input(
         };
         let context = format::EvalContext { ..clock.context() };
         for (name, field) in &kind.state {
+            if crate::declarations::composer::is_draft(
+                &space.plugins[owner].manifest,
+                kind.id,
+                name,
+            ) {
+                state_revisions.entry(name.clone()).or_default();
+            }
             if !state.contains_key(name)
                 && let Some(default) = &field.default
             {
@@ -467,6 +482,7 @@ fn query_input(
         state,
         records: stamps,
         record_positions,
+        state_revisions,
         can_write: space.permits(actor, kind.id, true).is_ok(),
         has_code: space.code.contains_key(owner),
     })

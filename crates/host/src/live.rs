@@ -186,6 +186,8 @@ struct RowMetadata {
     computed_values: Value,
     #[serde(rename = "stateValues")]
     state_values: Value,
+    #[serde(rename = "stateRevisions")]
+    state_revisions: Value,
 }
 
 enum Subscription {
@@ -416,6 +418,7 @@ async fn eval_subscription(
                 values: std::mem::take(&mut value["values"]),
                 computed_values: std::mem::take(&mut value["computedValues"]),
                 state_values: std::mem::take(&mut value["stateValues"]),
+                state_revisions: std::mem::take(&mut value["stateRevisions"]),
             };
             let Value::Array(records) = std::mem::take(&mut value["records"]) else {
                 return Err(Error::internal("Missing record projection."));

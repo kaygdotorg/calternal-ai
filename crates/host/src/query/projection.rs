@@ -273,6 +273,7 @@ pub(super) fn row(
     budget.json("stateValues", &state_values)?;
     result["computedValues"] = computed_values;
     result["stateValues"] = state_values;
+    result["stateRevisions"] = json!(input.state_revisions);
     for (key, value) in &input.added {
         let encoded = wire::tagged(value);
         budget.json(key, &encoded)?;

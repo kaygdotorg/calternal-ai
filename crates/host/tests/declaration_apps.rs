@@ -568,6 +568,10 @@ fields:
   title: text, required
 records:
   reply: link(entries records)
+state:
+  latest: record anchor
+  bookmark: record anchor
+read position: state.latest
 page: title, records(quote reply), body, records(reply)
 operations:
   append record: reply
@@ -587,6 +591,28 @@ Ordered transcript sections.
     );
     let link = initial["changes"][0]["link"].clone();
     f.write(json!({"op":"append record","item":second,"record":{"fields":{"reply":link},"body":"A response"}}));
+    let next = f.write(
+        json!({"op":"append record","item":first,"record":{"fields":{},"body":"Another record"}}),
+    );
+    let earlier = initial["changes"][0]["anchor"].clone();
+    let later = next["changes"][0]["anchor"].clone();
+    let state = |item: &Value, key: &str, anchor: &Value| {
+        f.call(
+            "s.state",
+            json!({"op":"set","item":item,"key":key,"value":anchor}),
+            None,
+        )
+    };
+    assert!(state(&second, "latest", &earlier).is_err());
+    assert_eq!(state(&first, "latest", &later).unwrap()["advanced"], true);
+    assert_eq!(
+        state(&first, "latest", &earlier).unwrap()["advanced"],
+        false
+    );
+    assert_eq!(state(&first, "latest", &later).unwrap()["advanced"], false);
+    state(&first, "bookmark", &earlier).unwrap();
+    assert_eq!(f.read(&first)["stateValues"]["bookmark"], earlier);
+    assert_eq!(f.read(&first)["stateValues"]["latest"], later);
     let view = f.read(&second);
     let record = &view["records"][0];
     assert_eq!(record["type"], "verified");
@@ -614,4 +640,32 @@ Ordered transcript sections.
         view["records"][0]["quotePreviews"]["section-2"],
         json!({"status":"unavailable"})
     );
+}
+
+#[test]
+fn draft_uses_the_loaded_revision_for_each_device() {
+    let f = Fixture::new();
+    let item = f.add("calternal-chat.chats", json!({"title":"Bound draft"}), "");
+    let set = |base, value: Value| {
+        f.call(
+            "s.state",
+            json!({
+                "op":"set","item":item,"key":"draft","value":value,"base":base
+            }),
+            None,
+        )
+    };
+    assert_eq!(f.read(&item)["stateRevisions"]["draft"], 0);
+    assert_eq!(set(0, json!("First device")).unwrap()["revision"], 1);
+    assert_eq!(
+        set(0, json!("Second device")).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(f.read(&item)["stateValues"]["draft"], "First device");
+    assert_eq!(set(1, Value::Null).unwrap()["revision"], 2);
+    assert_eq!(
+        set(1, json!("Stale")).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(f.read(&item)["stateRevisions"]["draft"], 2);
 }

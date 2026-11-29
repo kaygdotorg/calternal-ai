@@ -118,7 +118,7 @@ impl Manifest {
         });
         let fill = fills.next()?;
         match &fill.binding {
-            FillBinding::Operation(target) if fills.next().is_none() => Some(target),
+            FillBinding::Operation(_) if fills.next().is_none() => fill.operation_id.as_deref(),
             _ => None,
         }
     }

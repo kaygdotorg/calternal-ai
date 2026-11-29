@@ -2,6 +2,7 @@
 mod admission;
 pub(crate) mod browser;
 pub(crate) mod catalogue;
+pub(crate) mod composer;
 pub(crate) mod extensions;
 pub(crate) mod refusals;
 pub(crate) mod wire;

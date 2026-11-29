@@ -682,8 +682,8 @@ fn viewer_fields_cannot_enter_shared_search() {
     assert!(kind.fields["badge"].is_per_viewer());
     assert!(!kind.fields["title"].is_per_viewer());
     let invalid = original.replace(
-        "row: title, people, unread",
-        "row: title, people, unread\nsearch: badge",
+        "row: title title, leading people, unread",
+        "row: title title, leading people, unread\nsearch: badge",
     );
     files[1].text = Some(&invalid);
     let error = parse_plugin(&files, &options).unwrap_err();

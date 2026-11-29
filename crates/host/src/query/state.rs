@@ -1,5 +1,7 @@
 //! Per-viewer values and checked state actions.
 
+mod revision;
+
 use super::{Budget, query_input};
 use crate::declarations::{self, FieldType, Fields, Kind};
 use crate::internal;
@@ -22,6 +24,7 @@ pub(crate) enum State {
         item: Uuid,
         key: String,
         value: Value,
+        base: Option<i64>,
     },
     Perform {
         item: Uuid,
@@ -37,16 +40,21 @@ pub(crate) fn state(
     input: State,
     key: Option<String>,
 ) -> Result<Value> {
-    let (item, name, set) = match input {
-        State::Get { item, key } => (item, key, None),
-        State::Set { item, key, value } => (item, key, Some(value)),
+    let (item, name, set, base) = match input {
+        State::Get { item, key } => (item, key, None, None),
+        State::Set {
+            item,
+            key,
+            value,
+            base,
+        } => (item, key, Some(value), base),
         State::Perform {
             item,
             operation,
             fields,
         } => {
             let (key, value) = plan(space, actor, item, &operation, &fields)?;
-            (item, key, Some(value))
+            (item, key, Some(value), None)
         }
     };
     let row = space.row(item)?;
@@ -63,7 +71,29 @@ pub(crate) fn state(
         .expect("qualified kind")
         .0
         .to_owned();
+    let account = actor.account.to_string();
+    let draft =
+        crate::declarations::composer::is_draft(&space.plugins[&owner].manifest, kind.id, &name);
+    let cursor = kind.read_position.as_deref() == Some(name.as_str());
+    let current = (draft || cursor)
+        .then(|| revision::stored(space, &owner, item, &name, &account))
+        .transpose()?
+        .flatten();
+    let version = current
+        .as_ref()
+        .and_then(|(_, ordinal)| *ordinal)
+        .unwrap_or(0);
     let Some(value) = set else {
+        if draft || cursor {
+            let value = current
+                .map(|(value, _)| value)
+                .unwrap_or(declarations::field_default(field)?.unwrap_or_default());
+            return Ok(if draft {
+                json!({"value":value,"revision":version})
+            } else {
+                json!({"value":value})
+            });
+        }
         return Ok(json!({"value":state_value(space, actor, &kind, item, &name)?}));
     };
     if !value.is_null()
@@ -79,7 +109,7 @@ pub(crate) fn state(
     } else {
         value.clone()
     };
-    let response = json!({"value":effective});
+    let mut response = json!({"value":effective});
     let serialized = value.to_string();
     if serialized.len() > 65_536 {
         return Err(Error::new(
@@ -90,15 +120,43 @@ pub(crate) fn state(
     let receipt = space.receipt(
         &format!("state:{}", serde_json::to_string(actor).map_err(internal)?),
         key.as_deref(),
-        &serde_json::to_vec(&(item, &name, &value)).map_err(internal)?,
+        &serde_json::to_vec(&(item, &name, &value, base)).map_err(internal)?,
     )?;
     if let Some(replay) = receipt.as_ref().and_then(|receipt| receipt.replay.clone()) {
         return Ok(replay);
     }
-    let account = actor.account.to_string();
+    let mut sequence = None;
+    if draft {
+        if base != Some(version) {
+            return Err(Error::conflict(
+                "The draft changed. Keep the local edit and reload the current draft.",
+            ));
+        }
+        let next = version
+            .checked_add(1)
+            .ok_or_else(|| internal("draft revision overflow"))?;
+        sequence = Some(next);
+        response["revision"] = json!(next);
+    }
+    if cursor {
+        let anchor = value
+            .as_str()
+            .ok_or_else(|| Error::invalid_input("Report a readable record anchor."))?;
+        let record = space
+            .linked_record(&row.head, &kind, anchor, crate::WRITE_BYTES)
+            .map_err(|_| Error::not_found("Record anchor was not found on this item."))?;
+        if version >= record.ordinal {
+            let value = current.map(|(value, _)| value).unwrap_or_default();
+            return Ok(json!({"value":value,"advanced":false}));
+        }
+        sequence = Some(record.ordinal);
+        response["advanced"] = json!(true);
+    }
     let is_anchor = field.field_type == Some(FieldType::Anchor);
     let tx = space.db.transaction().map_err(internal)?;
-    let ordinal = if is_anchor && !value.is_null() {
+    let ordinal = if let Some(sequence) = sequence {
+        Some(sequence)
+    } else if is_anchor && !value.is_null() {
         let ordinal: Option<i64> = tx
             .query_row(
                 "SELECT ordinal FROM records WHERE item=?1 AND anchor=?2",
@@ -111,7 +169,7 @@ pub(crate) fn state(
     } else {
         None
     };
-    if value.is_null() {
+    if value.is_null() && !draft {
         tx.execute(
             "DELETE FROM viewer_state WHERE plugin=?1 AND item=?2 AND name=?3 AND account=?4",
             params![owner, item.to_string(), name, account],

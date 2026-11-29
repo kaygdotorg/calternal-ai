@@ -12,6 +12,8 @@ use std::io::{Read, Seek, SeekFrom};
 pub(crate) struct LinkedRecord {
     /// Verified record author from the ledger.
     pub(crate) author: String,
+    /// Position in the authenticated item ledger.
+    pub(crate) ordinal: i64,
     /// Verified Markdown body.
     pub(crate) body: String,
 }
@@ -55,10 +57,10 @@ impl Space {
         if !valid_anchor(anchor) {
             return Err(unavailable());
         }
-        let (offset, length, hash, author) = self
+        let (offset, length, hash, author, ordinal) = self
             .db
             .prepare_cached(
-                "SELECT offset,length,hash,author FROM records WHERE item=?1 AND anchor=?2",
+                "SELECT offset,length,hash,author,ordinal FROM records WHERE item=?1 AND anchor=?2",
             )
             .map_err(internal)?
             .query_row(params![head.id.to_string(), anchor], |row| {
@@ -67,6 +69,7 @@ impl Space {
                     row.get::<_, i64>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
                 ))
             })
             .optional()
@@ -115,6 +118,10 @@ impl Space {
         {
             return Err(outside());
         }
-        content(&bytes, kind, false).map(|(_, body)| LinkedRecord { author, body })
+        content(&bytes, kind, false).map(|(_, body)| LinkedRecord {
+            author,
+            ordinal,
+            body,
+        })
     }
 }

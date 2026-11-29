@@ -102,51 +102,35 @@ impl Space {
         })
     }
 
-    fn select_filler(&self, owner: &str, selection: &SlotSelection) -> Result<SlotGrant> {
+    fn select_filler(
+        &self,
+        invocation: &Invocation,
+        selection: &SlotSelection,
+    ) -> Result<SlotGrant> {
         let denied =
             || Error::forbidden("That plugin does not fill this person-picked operation slot.");
-        self.plugins
-            .get(owner)
-            .and_then(|plugin| plugin.manifest.slots.get(&selection.slot))
+        let owner = invocation.plugin.as_str();
+        let manifest = &self.plugins.get(owner).ok_or_else(denied)?.manifest;
+        let slot = crate::declarations::composer::picker(
+            manifest,
+            &invocation.canonical,
+            &selection.slot,
+        )?;
+        manifest
+            .slots
+            .get(slot)
             .filter(|slot| !slot.picked_by_space)
             .ok_or_else(denied)?;
         let operation = self
             .plugins
             .get(&selection.filler)
-            .and_then(|plugin| plugin.manifest.operation_fill(owner, &selection.slot))
+            .and_then(|plugin| plugin.manifest.operation_fill(owner, slot))
             .ok_or_else(denied)?;
-        // Fills use local declaration references, which may omit the kind.
-        // Resolve against the installed registrations before entering the
-        // route's exclusively qualified operation lookup.
-        let operation = if operation.contains('.') {
-            operation
-        } else {
-            let mut matches = self
-                .code
-                .get(&selection.filler)
-                .ok_or_else(denied)?
-                .registration
-                .calls
-                .iter()
-                .filter(|selector| {
-                    selector
-                        .rsplit_once('.')
-                        .is_some_and(|(_, name)| name == operation)
-                });
-            let qualified = matches.next().ok_or_else(denied)?;
-            if matches.next().is_some() {
-                return Err(denied());
-            }
-            qualified
-        };
-        let target = self.target(&format!("{}.{operation}", selection.filler))?;
+        self.target(operation)?;
         Ok(SlotGrant {
             owner: owner.into(),
-            slot: selection.slot.clone(),
-            operation: format!(
-                "{}.{}.{}",
-                target.plugin, target.definition.id, target.operation.name
-            ),
+            slot: slot.into(),
+            operation: operation.into(),
         })
     }
 
@@ -273,6 +257,14 @@ impl Space {
         } else {
             None
         };
+        crate::declarations::composer::check_quotes(
+            self,
+            actor,
+            target.owner,
+            name,
+            target.operation,
+            input,
+        )?;
         Ok(Invocation {
             plugin: target.plugin.into(),
             selector,
@@ -449,7 +441,7 @@ impl Host {
                                 "Only a person can select a slot filler.",
                             ));
                         }
-                        storage.select_filler(&invocation.plugin, selection)
+                        storage.select_filler(&invocation, selection)
                     })
                     .transpose()?;
                 if ancestry.len() >= 8 || ancestry.contains(&invocation.plugin) {
@@ -499,8 +491,14 @@ impl Host {
                     let selected = selection
                         .as_ref()
                         .map(|grant| (&grant.slot, &grant.operation));
-                    let fingerprint =
-                        serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
+                    let fingerprint = serde_json::to_vec(&(
+                        &call.input,
+                        selected,
+                        call.slot_selection
+                            .as_ref()
+                            .map(|selection| &selection.slot),
+                    ))
+                    .map_err(internal)?;
                     let receipt = storage
                         .receipt(&actor_key, Some(&key), &fingerprint)?
                         .expect("coded gesture key");

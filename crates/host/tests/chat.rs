@@ -412,7 +412,7 @@ fn an_existing_personal_ledger_keeps_its_viewer_state() {
     let item = f.add();
     f.shell(
         "s.state",
-        json!({"op":"set","item":item,"key":"draft","value":"Still here"}),
+        json!({"op":"set","item":item,"key":"draft","value":"Still here","base":0}),
     );
     let Fixture {
         root,

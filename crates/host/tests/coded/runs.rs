@@ -34,7 +34,7 @@ async fn selected_harness_replies_once_and_enforces_actor_scope_and_egress() {
                 input: json!({"item":item,"text":text}),
                 idempotency_key: Some(key.to_owned()),
                 slot_selection: Some(calternal_host::SlotSelection {
-                    slot: "harness".into(),
+                    slot: "calternal-chat:composer".into(),
                     filler: "calternal-chat-claude-code".into(),
                 }),
             },

@@ -228,15 +228,26 @@ fn kind_json(plugin: &str, qualified: &str, kind: &format::Kind) -> Value {
         })
         .collect::<Vec<_>>();
     let row: Vec<_> = kind.row.iter().map(|entry| &entry.field).collect();
-    let operations = kind
+    let mut operations = kind
         .operations
         .values()
+        .filter(|op| !matches!(&op.form, OperationForm::Set(assignments)
+            if matches!(assignments.as_slice(), [assignment] if assignment.state
+                && assignment.value.is_none()
+                && kind.state.get(&assignment.target).is_some_and(|field| field.field_type == Some(FieldType::Anchor)))))
         .map(|op| (op.name.clone(), operation_json(op)))
         .chain(
             kind.implicit_operations()
                 .map(|op| (op.name.clone(), operation_json(&op))),
         )
         .collect::<Map<_, _>>();
+    if let Some(key) = &kind.read_position {
+        let target = format!("state.{key}");
+        operations.insert("read position".into(), json!({
+            "name":"read position","form":"set","fields":[],"placement":[],"inputs":{},
+            "target":target,"value":"ask","assignments":[{"target":target,"value":"ask","ask":true}]
+        }));
+    }
     json!({
         "id":kind.id,"qualified":qualified,"plugin":plugin,"name":kind.name,"folder":kind.folder,
         "editable":if kind.editable == format::Editability::Outside {"outside"} else {"operations"},

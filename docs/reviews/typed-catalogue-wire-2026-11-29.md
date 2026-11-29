@@ -73,10 +73,10 @@ dynamic schema includes a type and value discriminator. Fixed schemas
 supply the type outside the value. Numbers are decimal strings, including
 numbers inside lists. Money uses an exact amount and currency string.
 
-An optional `clock` object on a query, detail read or live subscription
-carries the client date and IANA zone. Query and detail share the same
-evaluation clock. A live subscription advances its date when the local
-day changes. Declared defaults use `{"type":"literal","value":false}` or
+An optional `clock` object on a query, detail read or live query
+subscription carries the client date and IANA zone. Query and detail
+share the same evaluation clock. Live windows use the viewer’s saved
+zone when its local day changes. Declared defaults use `{"type":"literal","value":false}` or
 `{"type":"context","source":"today"}`.
 
 ```json
@@ -118,8 +118,8 @@ edit's `loaded` base comes from the detail already loaded by the form.
 ```json
 {
   "id":"calternal-tasks.tasks.done",
-  "label":"done",
-  "icon":null,
+  "label":"Done",
+  "icon":"check",
   "placements":["swipe","primary"],
   "scope":"item",
   "inputs":[],
@@ -156,11 +156,11 @@ preserves declaration order, including named and direct totals.
 ```json
 {
   "grouping":[
-    {"id":"group-…","key":{"type":"yes/no","value":false},"label":"No","count":1,"totals":[]},
-    {"id":"group-…","key":{"type":"text","value":"false"},"label":"false","count":1,"totals":[]}
+    {"id":"group-a…","key":{"type":"yes/no","value":false},"label":"No","count":1,"totals":[]},
+    {"id":"group-b…","key":{"type":"text","value":"false"},"label":"false","count":1,"totals":[]}
   ],
   "rows":[{
-    "groupIds":["group-…","group-…"],
+    "groupIds":["group-a…","group-b…"],
     "cells":{"table-1":{"c1":"2026-11-29","c2":"false"}},
     "laneIds":{"board-1":"lane-1"}
   }],
@@ -208,3 +208,32 @@ Its legacy `anchor`, `author`, `writer`, `at`, `fields` and
 `body` remain temporarily for the browser. A missing or unreadable
 quote returns `{"status":"unavailable"}` without content or target
 identity.
+
+## Composer selection and viewer state
+
+A typed client sends the qualified composer slot in `slot_selection.slot`.
+The host selects a filler from that composer's explicitly bound picker.
+The call route must match the composer's exact operation. A composer
+without a picker can submit using the bound operation alone.
+
+```json
+{
+  "call":"calternal-chat.chats.send",
+  "input":{"item":"f72c5864-e8ca-4509-b9f1-9e8e2d21008b","text":"Hello"},
+  "idempotency_key":"send-1",
+  "slot_selection":{"slot":"calternal-chat:composer","filler":"calternal-chat-claude-code"}
+}
+```
+
+A bound draft uses `s.state` with `op:"set"`, the item and key, the
+new text or null, and `base` from `stateRevisions` or a state read.
+A successful write returns `value` and `revision`. A conflict leaves
+the device's text intact. Initial revision is zero.
+
+Send a verified anchor to the declared read-position key with the same
+state-set route. The host accepts an advance in the item's ledger
+order. A duplicate or older report returns the current `value` and
+`advanced:false`. Manual anchor keys use ordinary state writes.
+
+Remove the legacy local picker spelling and synthetic read-position
+assignment from the old browser projection after the client switches.
