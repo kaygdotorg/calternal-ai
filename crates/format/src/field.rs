@@ -36,34 +36,15 @@ pub struct Field {
     /// Whether this setting has a per-person value.
     pub per_person: bool,
     pub(crate) badge: Option<Site>,
+    pub(crate) computed_type: Option<FieldType>,
     pub(crate) viewer_dependent: bool,
     pub(crate) site: Site,
 }
 
 impl Field {
-    /// Return the stored schema or a proven computed schema without evaluating a row.
-    pub fn result_type(&self, fields: &BTreeMap<String, Field>) -> Option<FieldType> {
-        fn resolve(
-            field: &Field,
-            fields: &BTreeMap<String, Field>,
-            depth: usize,
-        ) -> Option<FieldType> {
-            if let Some(kind) = &field.field_type {
-                return Some(kind.clone());
-            }
-            if field.is_badge() {
-                return Some(FieldType::Number(Vec::new()));
-            }
-            if field.mark {
-                return Some(FieldType::Bool);
-            }
-            let depth = depth.checked_sub(1)?;
-            field
-                .expression
-                .as_ref()?
-                .result_type(|name| resolve(fields.get(name)?, fields, depth))
-        }
-        resolve(self, fields, 8)
+    /// Return the stored schema or the computed result type proven at install.
+    pub fn result_type(&self) -> Option<&FieldType> {
+        self.field_type.as_ref().or(self.computed_type.as_ref())
     }
 
     /// Whether a numeric field is marked for badge presentation in rows.
@@ -196,6 +177,7 @@ fn declaration_parts(
         heading: false,
         mark: false,
         badge: None,
+        computed_type: None,
         previous_names: Vec::new(),
         from_metadata: false,
         sidecar: None,

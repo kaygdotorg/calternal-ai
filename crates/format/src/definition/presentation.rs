@@ -82,7 +82,7 @@ pub(super) fn row(kind: &Kind, entry: &Section<'_>) -> Result<Vec<RowEntry>, Dia
             "created" | "edited" => Some(FieldType::Time),
             "image" if role == Leading => Some(FieldType::File),
             _ => field.ok_or_else(|| site.error("Name a declared row field"))?
-                .result_type(&kind.fields),
+                .result_type().cloned(),
         };
         if role == Extra && field.is_some_and(crate::Field::is_badge) {
             role = Badge;

@@ -87,8 +87,7 @@ pub struct Collection {
     /// Checked drop action, where the collection offers one.
     pub drop: Option<Directive>,
     /// Ordered view declarations, default first.
-    pub views: Vec<Directive>,
-    /// Checked view arguments for presentation, in the same order as views.
+    /// Checked views in declaration order.
     pub compiled_views: Vec<CollectionView>,
     /// Hand-added items kept as Markdown lines.
     pub body: String,
@@ -120,7 +119,6 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
         fields: BTreeMap::new(),
         expand_repeat: false,
         drop: None,
-        views: Vec::new(),
         compiled_views: Vec::new(),
         body: document.body.into(),
         computed: Vec::new(),
@@ -152,6 +150,7 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                     return Err(site.error("Declare the badge on a kind's row field"));
                 }
                 result.computed = kind::computed_order(&result.fields)?;
+                super::formulas::bind_result_types(&mut result.fields, &result.computed);
                 for field in result.fields.values_mut() {
                     field.viewer_dependent = field.expression.is_some();
                 }
@@ -164,9 +163,8 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                 entry.block()?;
                 for view in sections(entry.children, entry.line.depth + 1)? {
                     result.compiled_views.push(view::parse(&view)?);
-                    result.views.push(view.directive()?);
                 }
-                if result.views.is_empty() {
+                if result.compiled_views.is_empty() {
                     return Err(site.error("Declare at least one collection view"));
                 }
             }
@@ -236,8 +234,12 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
         }
     }
     result.totals_computed = kind::computed_order(&result.named_totals)?;
+    super::formulas::bind_result_types(&mut result.named_totals, &result.totals_computed);
     if result.sources != [Source::Files]
-        && let Some(view) = result.views.iter().find(|view| view.key == "folders")
+        && let Some(view) = result
+            .compiled_views
+            .iter()
+            .find(|view| view.kind == "folders")
     {
         return Err(view.site.error("The folders view requires from: files"));
     }

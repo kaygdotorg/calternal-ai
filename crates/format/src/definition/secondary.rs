@@ -29,7 +29,28 @@ pub struct SidebarEntry {
     pub collection_ref: Option<(String, Option<String>)>,
     /// Optional catalogue icon token on this entry, before collection fallback.
     pub icon: Option<String>,
+    /// Filesystem roots for a folder section.
+    pub folders: Vec<String>,
+    /// Source and target binding for an entry expanded per item or tag.
+    pub dynamic: Option<SidebarDynamic>,
     pub(crate) site: Site,
+}
+
+/// The checked source of a generated sidebar entry.
+#[derive(Clone, Debug)]
+pub struct SidebarDynamic {
+    /// Kind supplying items or tags.
+    pub kind: String,
+    /// Whether the generated entries are tag names instead of items.
+    pub tags: bool,
+    /// The named section or parent tag, if supplied.
+    pub under: Option<String>,
+    /// Source predicate evaluated by the host.
+    pub condition: Option<Expression>,
+    /// Explicit order of source items.
+    pub sort: Vec<super::Sort>,
+    /// Field of the target collection's kind receiving the item link.
+    pub link: Option<String>,
 }
 
 pub(super) fn sidebar(source: &str, id: &str) -> Result<Sidebar, Diagnostic> {
@@ -68,29 +89,22 @@ pub(super) fn sidebar_entry(
         .ok_or_else(|| site.error("Begin each sidebar entry with - and a space"))?;
     let mut icon = None;
     let mut collection_ref = None;
+    let mut folders = Vec::new();
+    let mut dynamic = None;
     let (collection, title) = if let Some(title) = line.strip_prefix("section: ") {
         super::text(title, site, 40, false)?;
         (None, Some(title.to_owned()))
-    } else if let Some(folders) = line.strip_prefix("folders: ") {
-        for folder in list(folders, site)? {
-            path(&folder, site)?
+    } else if let Some(path_list) = line.strip_prefix("folders: ") {
+        folders = list(path_list, site)?;
+        for folder in &folders {
+            path(folder, site)?;
         }
         (None, None)
     } else if let Some(each) = line.strip_prefix("each: ") {
-        let (source, target) = each
-            .rsplit_once(" -> ")
-            .ok_or_else(|| site.error("Give each a collection after ->"))?;
-        let target = target
-            .split_once(" by ")
-            .map_or(target, |(collection, _)| collection);
-        lines::id(target, site)?;
-        for (part, site) in lines::parts(source, site)? {
-            if let Some(where_clause) = part.strip_prefix("where ") {
-                parse::ordinary(where_clause, site)?;
-            }
-        }
-        collection_ref = Some((target.into(), None));
-        (Some(target.into()), None)
+        let (id, node) = dynamic_entry(each, site.after("- each: "))?;
+        collection_ref = Some((id.clone(), None));
+        dynamic = Some(node);
+        (Some(id), None)
     } else {
         let (title, target) = line
             .strip_prefix('[')
@@ -131,8 +145,66 @@ pub(super) fn sidebar_entry(
         collection,
         collection_ref,
         icon,
+        folders,
+        dynamic,
         site,
     })
+}
+
+fn dynamic_entry(source: &str, site: Site) -> Result<(String, SidebarDynamic), Diagnostic> {
+    let (source, target) = source
+        .rsplit_once(" -> ")
+        .ok_or_else(|| site.error("Give each a collection after ->"))?;
+    let (collection, binding) = target
+        .split_once(" by ")
+        .map_or((target, None), |(target, field)| (target, Some(field)));
+    lines::id(collection, site)?;
+    let parts = lines::parts(source, site)?;
+    let [(kind, site), clauses @ ..] = parts.as_slice() else {
+        return Err(site.error("Give each a source kind"));
+    };
+    let tags = kind.starts_with("tags of ");
+    let kind = kind.strip_prefix("tags of ").unwrap_or(kind);
+    if let Some((plugin, kind)) = kind.split_once('.') {
+        lines::id(plugin, *site)?;
+        lines::kind_id(kind, *site)?;
+    } else {
+        lines::kind_id(kind, *site)?;
+    }
+    if tags == binding.is_some() {
+        return Err(
+            site.error("Item entries require a target link field. Tag entries use the tag filter.")
+        );
+    }
+    if let Some(binding) = binding {
+        lines::field_name(binding, *site)?;
+    }
+    let mut node = SidebarDynamic {
+        kind: kind.into(),
+        tags,
+        link: binding.map(str::to_owned),
+        under: None,
+        condition: None,
+        sort: Vec::new(),
+    };
+    for (part, site) in clauses {
+        if let Some(under) = part.strip_prefix("under ").filter(|_| node.under.is_none()) {
+            node.under = Some(super::places::quoted(under, site.after("under "))?);
+        } else if let Some(condition) = part
+            .strip_prefix("where ")
+            .filter(|_| !tags && node.condition.is_none())
+        {
+            node.condition = Some(parse::ordinary(condition, site.after("where "))?);
+        } else if let Some(sort) = part
+            .strip_prefix("sort ")
+            .filter(|_| !tags && node.sort.is_empty())
+        {
+            node.sort = super::collection::sort(sort, site.after("sort "))?;
+        } else {
+            return Err(site.error("Use where, sort and under once on a compatible sidebar source"));
+        }
+    }
+    Ok((collection.into(), node))
 }
 
 /// Parsed agent rules in file order. The host applies precedence and authority.

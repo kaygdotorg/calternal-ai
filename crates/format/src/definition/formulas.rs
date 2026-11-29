@@ -216,6 +216,24 @@ pub(super) fn viewer_dependent(
     }
 }
 
+pub(super) fn bind_result_types(fields: &mut BTreeMap<String, Field>, order: &[String]) {
+    for name in order {
+        let field = &fields[name];
+        let result = if field.is_badge() {
+            Some(FieldType::Number(Vec::new()))
+        } else if field.mark {
+            Some(FieldType::Bool)
+        } else {
+            field
+                .expression
+                .as_ref()
+                .expect("computed field")
+                .result_type(|name| fields.get(name)?.result_type().cloned())
+        };
+        fields.get_mut(name).expect("compiled field").computed_type = result;
+    }
+}
+
 /// Check the output of badge formulas using declared types in dependency order.
 pub(super) fn check_badges<'a>(
     fields: &BTreeMap<String, Field>,

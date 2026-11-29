@@ -748,9 +748,19 @@ fn remaining_standalone_specification_examples() {
             text: Some(document("---\nsidebar: tasks")),
         },
     ];
+    files.extend([
+        PluginFile {
+            path: "kinds/calendars.md",
+            text: Some("---\nkind: calendars\nname: Calendar\nformat: 1\nfolder: Calendars\neditable: outside\nfields:\n  account: text\n---\nCalendar sources.\n"),
+        },
+        PluginFile {
+            path: "kinds/tasks.md",
+            text: Some("---\nkind: tasks\nname: Task\nformat: 1\nfolder: Tasks\neditable: outside\nfields:\n  calendar: link(calendars)\n  tags: tags\n---\nTasks for the sidebar.\n"),
+        },
+    ]);
     let collections = ["today", "week", "all-tasks"].map(|id| (
         format!("collections/{id}.md"),
-        format!("---\ncollection: {id}\ntitle: Test\nformat: 1\nfrom: files\nviews:\n  list: name\n---\n"),
+        format!("---\ncollection: {id}\ntitle: Test\nformat: 1\nfrom: tasks\nviews:\n  list: calendar\n---\n"),
     ));
     files.extend(collections.iter().map(|(path, text)| PluginFile {
         path,
@@ -758,7 +768,15 @@ fn remaining_standalone_specification_examples() {
     }));
     let plugin = parse_plugin(&files, &InstallOptions::default()).unwrap();
     assert_eq!(plugin.kinds["reading"].fields.len(), 1);
-    assert_eq!(plugin.sidebars["tasks"].entries.len(), 6);
+    let sidebar = &plugin.sidebars["tasks"];
+    assert_eq!(sidebar.entries.len(), 6);
+    let calendar = sidebar.entries[2].dynamic.as_ref().unwrap();
+    assert_eq!(calendar.kind, "calendars");
+    assert_eq!(calendar.link.as_deref(), Some("calendar"));
+    assert!(calendar.condition.is_some());
+    let tags = sidebar.entries[3].dynamic.as_ref().unwrap();
+    assert!(tags.tags);
+    assert_eq!(tags.kind, "tasks");
     let item = parse_item(document("---\ntitle: How Discord")).unwrap();
     assert_eq!(item.fields()["read"], Value::Bool(false));
     let agents = parse_agent_rules(document("---\nrules: agents")).unwrap();
