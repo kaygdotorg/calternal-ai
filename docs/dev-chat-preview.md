@@ -49,9 +49,14 @@ journalctl --user -u calternal-chat-preview
 
 ## Real provider configuration
 
-The local image `localhost/calternal-claude-code-real:preview` is prepared
-with the built adapter and the existing local Claude Code image as its
-base. To select it, open an operator drop-in on the VM.
+Build the adapter and pinned real image on the dev VM. The script prints the
+full local image ID. Use it in the operator drop-in.
+
+```sh
+~/bin/lock-shared nix develop -c npm ci
+~/bin/lock-shared nix develop -c npm run build:plugins
+~/bin/lock-shared nix develop -c plugins-v2/calternal-chat-claude-code/test/build-real-image.sh
+```
 
 ```sh
 systemctl --user edit calternal-chat-preview
@@ -71,28 +76,49 @@ Environment="CALTERNAL_RUN_SIGN_IN_FILE=/absolute/operator-managed/path/.credent
 
 Use a dedicated private credential file of at most 1 MiB containing only what
 the trusted adapter needs. The operator controls the file and its ancestor
-directories. Install the trusted program through the host's local operator
-command. The sandbox mounts the file read-only at its original basename and
-uses bounded temporary filesystems for writable run state. A mismatched
+directories. The Owner approves the harness and the exact runner image
+using the [host approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations). The sandbox mounts the file read-only at its original
+basename and uses bounded temporary filesystems for writable run state. A mismatched
 account, space or program fails admission. Remove all five settings and
-restart to switch back to the fake. The image must already be present locally.
+restart to switch back to the fake. Approve the fake image again to run it.
+The image must already be present locally.
 
 Egress stays at the exact plugin-declared name `api.anthropic.com` on port
 443 through the host CONNECT proxy. Valid undeclared hostnames and names
-with unsafe DNS answers are logged on rejection. The proxy records only
-host names and forwarded byte counts.
+with unsafe DNS answers are logged on rejection. The proxy leaves the
+encrypted request contents inside the tunnel.
 
-A disposable host test on November 27 reached `api.anthropic.com` using
-the read-only test sign-in. The CLI's local status reported signed in, but
-the provider rejected the turn with `authentication_failed`. The proxy
-recorded no refused host names. The next check is to renew the test sign-in
-outside the sandbox and retry with the same read-only mount and egress
-policy. Credential refresh inside the run can fail if it needs a write or
-an undeclared host.
+Use a disposable host and Chromium passkey to prove one real turn. Set
+`HOST_BIN` to the built host if the binary is outside `target/debug`. Build
+the web bundle before running the smoke.
 
-The disposable real-provider smoke predates account and space binding.
-The current mount boundary is exercised with a synthetic credential file
-and the fake image in the machine run suite.
+```sh
+~/bin/lock-shared nix develop -c cargo build -p calternal-host
+~/bin/lock-shared nix develop -c npm run build -w apps/web
+CALTERNAL_REAL_RUN_IMAGE=<full-local-image-id> \
+  CALTERNAL_RUN_SIGN_IN_DIR=/absolute/private/sign-in-directory \
+  nix develop -c node apps/web/e2e/host-real-provider.mjs
+```
+
+### Probe sign-in expiry without network access
+
+The synthetic credential probe runs the pinned CLI in a network-disabled
+container. The proxy returns 403 for every CONNECT and reports host names
+only. This test uses a disposable login and makes no provider turns.
+
+```sh
+for mode in unexpired expired; do
+  podman run --rm --pull=never --network=none --read-only \
+    --env HOME=/tmp/calternal-expiry-probe --tmpfs /tmp:mode=1777,size=16m \
+    --volume "$PWD/plugins-v2/calternal-chat-claude-code/test/probe-oauth-host.mjs:/probe.mjs:ro" \
+    <full-local-image-id> node /probe.mjs "$mode"
+done
+```
+
+The 2.1.326 CLI tried `api.anthropic.com` with either credential. With the
+expired credential it also tried `platform.claude.com`. The production
+sandbox keeps its existing API-only allowlist. Until the host has a
+renewal policy, the operator must renew the sign-in outside the sandbox.
 
 ## Browser verification
 
