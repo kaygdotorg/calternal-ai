@@ -48,7 +48,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS outside_stamp ON history(item,anchor) WHERE ac
 CREATE TABLE IF NOT EXISTS records (
   item TEXT NOT NULL, anchor TEXT NOT NULL, offset INTEGER NOT NULL, length INTEGER NOT NULL,
   author TEXT NOT NULL, at INTEGER NOT NULL, hash BLOB NOT NULL, ordinal INTEGER NOT NULL,
-  run_writer TEXT, PRIMARY KEY (item,anchor)
+  PRIMARY KEY (item,anchor)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS record_anchor ON records(anchor);
 CREATE INDEX IF NOT EXISTS records_ordinal ON records(item, ordinal);
@@ -181,8 +181,10 @@ impl Space {
                 |row| row.get::<_, bool>(0),
             )
             .map_err(internal)?;
-        if !has_writer {
-            db.execute("ALTER TABLE records ADD COLUMN run_writer TEXT", [])
+        // Collapse the preview schema back to the eight-column ledger.
+        // Run attribution already lives in the ledger-hashed record stamp.
+        if has_writer {
+            db.execute("ALTER TABLE records DROP COLUMN run_writer", [])
                 .map_err(internal)?;
         }
         db.execute_batch(VIEWER_STATE_SCHEMA).map_err(internal)?;

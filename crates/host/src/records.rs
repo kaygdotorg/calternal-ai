@@ -16,7 +16,7 @@ mod seal;
 
 #[cfg(target_os = "linux")]
 pub(crate) use append::append;
-pub(crate) use append::recover_pending;
+pub(crate) use append::{make_append, recover_pending};
 
 const CROCKFORD: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
@@ -43,8 +43,6 @@ pub(crate) struct Record {
     pub(crate) offset: u64,
     pub(crate) length: u64,
     pub(crate) author: String,
-    #[serde(default)]
-    pub(crate) run: Option<RunWriter>,
     pub(crate) at: i64,
     pub(crate) hash: [u8; 32],
     pub(crate) ordinal: u64,
@@ -53,7 +51,9 @@ pub(crate) struct Record {
 /// Attribution captured from the run's start and committed with the record.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(crate) struct RunWriter {
+    /// Identifier assigned when the run starts.
     pub(crate) id: Uuid,
+    /// Installed harness that started the run.
     pub(crate) plugin: String,
 }
 
@@ -72,7 +72,7 @@ impl Space {
 
     pub(crate) fn records_limited(&self, item: Uuid, limit: i64) -> Result<Vec<Record>> {
         let mut stmt = self.db.prepare_cached(
-            "SELECT anchor,offset,length,author,at,hash,ordinal,run_writer FROM records WHERE item=?1 ORDER BY ordinal LIMIT ?2",
+            "SELECT anchor,offset,length,author,at,hash,ordinal FROM records WHERE item=?1 ORDER BY ordinal LIMIT ?2",
         ).map_err(internal)?;
         let rows = stmt
             .query_map(params![item.to_string(), limit], |row| {
@@ -84,22 +84,16 @@ impl Space {
                     row.get(4)?,
                     row.get::<_, Vec<u8>>(5)?,
                     row.get::<_, i64>(6)? as u64,
-                    row.get::<_, Option<String>>(7)?,
                 ))
             })
             .map_err(internal)?;
         rows.map(|row| {
-            let (anchor, offset, length, author, at, hash, ordinal, run) = row.map_err(internal)?;
+            let (anchor, offset, length, author, at, hash, ordinal) = row.map_err(internal)?;
             Ok(Record {
                 anchor,
                 offset,
                 length,
                 author,
-                run: run
-                    .as_deref()
-                    .map(serde_json::from_str)
-                    .transpose()
-                    .map_err(internal)?,
                 at,
                 ordinal,
                 hash: hash
@@ -210,8 +204,8 @@ impl Record {
 
     pub(crate) fn insert(&self, tx: &Connection, item: Uuid) -> Result<()> {
         tx.execute(
-            "INSERT INTO records(item,anchor,offset,length,author,at,hash,ordinal,run_writer)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO records(item,anchor,offset,length,author,at,hash,ordinal)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 item.to_string(),
                 self.anchor,
@@ -221,11 +215,6 @@ impl Record {
                 self.at,
                 &self.hash[..],
                 self.ordinal as i64,
-                self.run
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()
-                    .map_err(internal)?
             ],
         )
         .map_err(internal)?;
@@ -297,15 +286,14 @@ impl Space {
     fn record_view(&self, data: &[u8], row: &Record, kind: &Kind) -> Result<Value> {
         let (fields, body) = content(data, kind, true)?;
         let name = self.person_name(&row.author);
-        // Legacy rows carry the run ID in their ledger-hashed bytes.
-        let run = row.run.as_ref().map(|run| run.id).or_else(|| {
-            let (header, _) = std::str::from_utf8(data).ok()?.split_once('\n')?;
-            seal::run_stamp(header).map(|(id, _)| id)
-        });
+        let (header, _) = std::str::from_utf8(data)
+            .map_err(internal)?
+            .split_once('\n')
+            .ok_or_else(|| internal("missing record header"))?;
         let mut record = json!({"anchor":row.anchor, "author":row.author, "at":row.at, "fields":fields, "body":body});
-        record["writer"] = if let Some(id) = run {
+        record["writer"] = if let Some((id, plugin)) = seal::run_stamp(header)? {
             record["run"] = json!(id);
-            json!({"type":"run", "id":id, "plugin":row.run.as_ref().map(|run| &run.plugin), "starter":{"account":row.author, "name":name}})
+            json!({"type":"run", "id":id, "plugin":plugin, "starter":{"account":row.author, "name":name}})
         } else {
             json!({"type":"person", "account":row.author, "name":name})
         };
@@ -353,6 +341,7 @@ fn content(data: &[u8], kind: &Kind, include_fields: bool) -> Result<(Fields, St
     Ok((fields, body))
 }
 
+/// Render a new record or edit while preserving the original header.
 pub(crate) fn encode(
     space: &Space,
     kind: &Kind,
@@ -361,7 +350,7 @@ pub(crate) fn encode(
     existing: Option<(&Record, &[u8])>,
     (offset, ordinal): (u64, u64),
     now: i64,
-) -> Result<(Record, Vec<u8>)> {
+) -> Result<(Record, Vec<u8>, Option<RunWriter>)> {
     if kind.records.is_empty() {
         return Err(Error::forbidden("This kind does not hold records."));
     }
@@ -375,7 +364,7 @@ pub(crate) fn encode(
             row.anchor.clone(),
             row.author.clone(),
             row.at,
-            row.run.clone(),
+            None,
         ),
         None => {
             let run = match actor.via {
@@ -439,13 +428,12 @@ pub(crate) fn encode(
         anchor,
         offset,
         author,
-        run,
         at,
         ordinal,
         length: data.len() as u64,
         hash: space.hash(&data),
     };
-    Ok((row, data))
+    Ok((row, data, run))
 }
 
 pub(crate) fn can_edit(kind: &Kind, actor: &Actor, record: &Record, now: i64) -> Result<()> {

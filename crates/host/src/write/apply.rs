@@ -47,15 +47,7 @@ pub(super) fn apply(
         }
         Change::Append { record, .. } => {
             operation(kind, actor, "append record", None)?;
-            let (row, bytes) = records::encode(
-                space,
-                kind,
-                actor,
-                record,
-                None,
-                (item.bytes.len() as u64, head.version + 1),
-                now,
-            )?;
+            let (_, row, bytes) = records::make_append(space, head, actor, record, now, None)?;
             let anchor = row.anchor.clone();
             item.records.push(row);
             item.bytes.extend_from_slice(&bytes);
@@ -66,7 +58,7 @@ pub(super) fn apply(
             let index = record_index(&item.records, &anchor)?;
             let previous = &item.records[index];
             records::can_edit(kind, actor, previous, now)?;
-            let (row, bytes) = records::encode(
+            let (row, bytes, _) = records::encode(
                 space,
                 kind,
                 actor,

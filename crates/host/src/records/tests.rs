@@ -250,7 +250,7 @@ fn recovered_append_keeps_authenticated_milliseconds() {
 }
 
 #[test]
-fn legacy_account_label_uses_the_visible_directory_name() {
+fn account_label_uses_the_visible_directory_name() {
     let mut f = Fixture::new();
     let head = f.add("Legacy author label");
     f.space.call(&f.actor, Call {
@@ -259,10 +259,6 @@ fn legacy_account_label_uses_the_visible_directory_name() {
         idempotency_key: None,
         slot_selection: None,
     }).unwrap();
-    f.space
-        .db
-        .execute("ALTER TABLE records DROP COLUMN run_writer", [])
-        .unwrap();
     let mut f = f.reopen();
     f.space.owner_display = Some((f.actor.account, "Current name".into()));
     let head = &f.space.row(head.id).unwrap().head;
@@ -317,10 +313,12 @@ fn recovered_run_append_authenticates_run_id_plugin_and_milliseconds() {
         })
     );
     let header = text.lines().next().unwrap();
-    let (_, Some(encoded_plugin)) = seal::run_stamp(header).unwrap() else {
-        panic!("expected the starting harness in the seal");
-    };
-    let altered = text.replacen(encoded_plugin, "b3RoZXI", 1);
+    assert_eq!(
+        seal::run_stamp(header).unwrap(),
+        Some((id, Some(plugin.into())))
+    );
+    let (before_plugin, _) = header.rsplit_once('.').unwrap();
+    let altered = text.replacen(header, &format!("{before_plugin}.b3RoZXI-->"), 1);
     assert!(
         seal::verify(&f.space, &head, altered.as_bytes())
             .unwrap()
@@ -336,7 +334,37 @@ fn recovered_run_append_authenticates_run_id_plugin_and_milliseconds() {
     let f = f.reopen();
     let rows = f.space.records(head.id).unwrap();
     assert_eq!(rows[0].at, at);
-    assert_eq!(rows[0].run.as_ref().unwrap().plugin, plugin);
+    let head = &f.space.row(head.id).unwrap().head;
+    let bytes = f.space.read_verified(head, &rows).unwrap();
+    let views = f.space.record_views(head, &bytes, &rows, &f.space.kind(&head.kind).unwrap()).unwrap();
+    assert_eq!(views[0]["writer"]["plugin"], plugin);
+
+    // Make a throwaway nine-column ledger, then open its copy as a new host.
+    f.space.db.execute("ALTER TABLE records ADD COLUMN run_writer TEXT", []).unwrap();
+    f.space.db.execute("UPDATE records SET run_writer=?1", [serde_json::to_string(&claim.run).unwrap()]).unwrap();
+    let item = head.id;
+    let Fixture { root, id, actor, space } = f;
+    drop(space);
+    let copied = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("cp")
+        .arg("-a")
+        .arg(root.path().join("."))
+        .arg(copied.path())
+        .status().unwrap().success());
+    let space = Space::open(copied.path(), id, 7 * 86_400_000).unwrap();
+    let copied = Fixture { root: copied, id, actor, space };
+    let head = &copied.space.row(item).unwrap().head;
+    let rows = copied.space.records(head.id).unwrap();
+    let bytes = copied.space.read_verified(head, &rows).unwrap();
+    assert_eq!(
+        copied.space.record_views(head, &bytes, &rows, &copied.space.kind(&head.kind).unwrap()).unwrap(),
+        views,
+    );
+    // The rollback release uses a positional eight-value insert.
+    copied.space.db.execute(
+        "INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![head.id.to_string(),"rollback",0,0,copied.actor.account.to_string(),at,&[0u8;32][..],99],
+    ).unwrap();
 }
 
 #[test]

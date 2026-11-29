@@ -194,7 +194,6 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
         || pending.record.hash != space.hash(&expected)
         || !seal::verify(space, &prior, &expected)?.is_some_and(|claim| {
             claim.actor == pending.actor
-                && claim.run == pending.record.run
                 && claim.actor.account.to_string() == pending.record.author
                 && claim.at == pending.record.at
                 && claim.anchor == pending.record.anchor
@@ -270,7 +269,8 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn make_append(
+/// Plan an authenticated append against the prior ledger head.
+pub(crate) fn make_append(
     space: &Space,
     head: &Head,
     actor: &Actor,
@@ -279,7 +279,7 @@ pub(super) fn make_append(
     receipt: Option<&Receipt>,
 ) -> Result<(Head, Record, Vec<u8>)> {
     let kind = space.kind(&head.kind)?;
-    let (mut record, mut bytes) = encode(
+    let (mut record, mut bytes, writer) = encode(
         space,
         &kind,
         actor,
@@ -303,7 +303,7 @@ pub(super) fn make_append(
             .expect("record header");
         bytes[newline - 16..newline].copy_from_slice(record.anchor.as_bytes());
     }
-    seal::seal(space, head, actor, now, record.run.as_ref(), &mut bytes)?;
+    seal::seal(space, head, actor, now, writer.as_ref(), &mut bytes)?;
     record.length = bytes.len() as u64;
     record.hash = space.hash(&bytes);
     let mut next = head.clone();
