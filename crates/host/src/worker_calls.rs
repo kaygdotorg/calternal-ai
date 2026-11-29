@@ -343,7 +343,9 @@ impl Host {
                 }
                 "s.declarations" | "s.query" | "s.read" | "s.write" | "s.state" | "s.me"
                 | "s.space" | "s.refusals.set" | "index.rebuild" => {
-                    tokio::task::spawn_blocking(move || self.call_scoped(actor, space, call, &chain))
+                    tokio::task::spawn_blocking(move || {
+                        self.call_scoped(actor, space, call, &chain)
+                    })
                     .await
                     .map_err(internal)?
                 }
@@ -479,7 +481,12 @@ impl Host {
                         let fingerprint =
                             serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
                         let receipt = storage
-                            .receipt_for_effect(&actor_key, Some(&key), &fingerprint, change_event.as_deref())?
+                            .receipt_for_effect(
+                                &actor_key,
+                                Some(&key),
+                                &fingerprint,
+                                change_event.as_deref(),
+                            )?
                             .expect("coded gesture key");
                         if receipt.replay.is_none() {
                             let tx = storage.db.transaction().map_err(internal)?;

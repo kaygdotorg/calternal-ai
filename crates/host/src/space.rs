@@ -327,7 +327,13 @@ impl Space {
         event: Option<&str>,
     ) -> Result<crate::write::PreparedWrite> {
         self.check_actor(actor)?;
-        crate::write::prepare(self, actor, decode(call.input)?, call.idempotency_key, event)
+        crate::write::prepare(
+            self,
+            actor,
+            decode(call.input)?,
+            call.idempotency_key,
+            event,
+        )
     }
 
     pub(crate) fn write_call(
@@ -357,9 +363,13 @@ impl Space {
             "s.refusals.set" => self.set_refusal(actor, call.input),
             "s.query" => crate::query::query(self, actor, decode(call.input)?),
             "s.read" => crate::query::read(self, actor, decode(call.input)?),
-            "s.state" => {
-                crate::query::state(self, actor, decode(call.input)?, call.idempotency_key, event)
-            }
+            "s.state" => crate::query::state(
+                self,
+                actor,
+                decode(call.input)?,
+                call.idempotency_key,
+                event,
+            ),
             "index.rebuild" if actor.via.is_none() => {
                 self.rebuild()?;
                 Ok(json!({"items":self.rows.len()}))

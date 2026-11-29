@@ -80,11 +80,14 @@ impl Space {
         event: Option<&str>,
     ) -> Result<Option<Receipt>> {
         if let Some(event) = event {
-            let pending: bool = self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM change_deliveries WHERE event=?1)",
-                [event],
-                |row| row.get(0),
-            ).map_err(internal)?;
+            let pending: bool = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM change_deliveries WHERE event=?1)",
+                    [event],
+                    |row| row.get(0),
+                )
+                .map_err(internal)?;
             if !pending {
                 return Err(Error::conflict("The change delivery has ended."));
             }
@@ -189,7 +192,8 @@ impl Receipt {
             tx.execute(
                 "INSERT INTO change_receipt_pins VALUES (?1,?2,?3)",
                 params![event, self.actor, &self.proof.gesture[..]],
-            ).map_err(internal)?;
+            )
+            .map_err(internal)?;
         }
         Ok(())
     }
@@ -197,11 +201,13 @@ impl Receipt {
 
 /// Prune expired receipts except proofs owed to pending change deliveries.
 pub(crate) fn expire_receipts(db: &Connection, cutoff: i64, batch: usize) -> Result<usize> {
-    let pins: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='change_receipt_pins')",
-        [],
-        |row| row.get(0),
-    ).map_err(internal)?;
+    let pins: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='change_receipt_pins')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(internal)?;
     let sql = if pins {
         "DELETE FROM receipts WHERE rowid IN (
             SELECT rowid FROM receipts WHERE at<?1 AND NOT EXISTS (
@@ -213,7 +219,8 @@ pub(crate) fn expire_receipts(db: &Connection, cutoff: i64, batch: usize) -> Res
             SELECT rowid FROM receipts WHERE at<?1 ORDER BY at LIMIT ?2
         )"
     };
-    db.execute(sql, params![cutoff, batch as i64]).map_err(internal)
+    db.execute(sql, params![cutoff, batch as i64])
+        .map_err(internal)
 }
 
 /// Check the constant-time ledger counter before storing another retry receipt.

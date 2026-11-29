@@ -21,6 +21,7 @@ Event context attached by the host. The key is stable across replay.
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="before"></a> `before?` | `unknown` | Visible previous item data when available. |
+| <a id="durable"></a> `durable?` | `boolean` | Effects need stable names when this invocation can be retried after a change. |
 | <a id="item"></a> `item` | `string` \| `null` | Addressed item, or null for an itemless operation. |
 | <a id="key"></a> `key` | `string` | Opaque identifier for this logical delivery. |
 | <a id="kind"></a> `kind` | `"change"` \| `"call"` | The registration that opened this event. |

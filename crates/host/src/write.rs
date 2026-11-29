@@ -119,7 +119,12 @@ pub(crate) fn prepare(
     let receipt = if input.preview {
         None
     } else {
-        space.receipt_for_effect(&format!("write:{identity}"), key.as_deref(), &encoded, event)?
+        space.receipt_for_effect(
+            &format!("write:{identity}"),
+            key.as_deref(),
+            &encoded,
+            event,
+        )?
     };
     Ok(PreparedWrite {
         input,

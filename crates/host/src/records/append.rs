@@ -61,7 +61,8 @@ pub(crate) fn append(
     }
     let file = writable(&read, initial)?;
     let end = head.length;
-    let (next, record, bytes) = make_append(space, space.row(head.id)?, actor, input, now, receipt)?;
+    let (next, record, bytes) =
+        make_append(space, space.row(head.id)?, actor, input, now, receipt)?;
     let output = append_result(&next, &record);
     let deliveries = observations
         .map(|plan| plan.append(space, &next, &record))
