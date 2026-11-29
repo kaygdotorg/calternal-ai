@@ -171,7 +171,8 @@ preview_ready() {
         curl -fsS --max-time 1 "http://localhost:$port/v1/auth/status" >/dev/null 2>&1 &&
         { (( ! PREVIEW_HTTPS_RELEASE )) ||
             { systemctl --user is-active --quiet "$proxy_unit" &&
-                curl -fsS --max-time 2 --noproxy '*' "$preview_origin/v1/auth/status" >/dev/null 2>&1; }; }
+                curl -fsS --max-time 2 --noproxy '*' --resolve "$preview_tls_resolve" \
+                    "$preview_origin/v1/auth/status" >/dev/null 2>&1; }; }
 }
 if install_units && systemctl --user daemon-reload && publish "$release" &&
     systemctl --user start "${units[@]}"; then

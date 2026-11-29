@@ -38,7 +38,10 @@ export function post(page, url, input) {
 export async function ceremony(page, signer, mode, input) {
   const start = await post(page, `/v1/auth/${mode}/start`, input);
   assert.equal(start.status, 200, `${mode} start`);
-  const signed = await credential(signer, mode, start.data.options);
+  const options = start.data.options;
+  const rpId = mode === "setup" ? options.publicKey.rp.id : options.publicKey.rpId;
+  assert.equal(rpId, new URL(page.url()).hostname);
+  const signed = await credential(signer, mode, options);
   const response = page.waitForResponse((response) => response.url().endsWith(`/v1/auth/${mode}/finish`));
   const finished = await post(page, `/v1/auth/${mode}/finish`, { ceremony: start.data.ceremony, credential: signed });
   assert.equal(finished.status, 200, `${mode} finish`);

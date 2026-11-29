@@ -38,9 +38,11 @@ systemd-run --user --collect --unit="$unit-host" --property=UMask=0077 \
 systemd-run --user --collect --unit="$unit-proxy" --property=UMask=0077 \
     "$(command -v caddy)" run --config "$scratch/Caddyfile" --adapter caddyfile
 
+# Pin the route on this VM. Curl and Chromium still verify the real TLS name.
+probe=(curl -fsS --noproxy '*' --resolve "$preview_tls_resolve" --max-time 2)
 for _ in {1..40}; do
     if [[ -s $scratch/data/first-owner-code ]] &&
-        status=$(curl -fsS --noproxy '*' --max-time 2 \
+        status=$("${probe[@]}" \
             --output /dev/null --write-out '%{http_version} %{ssl_verify_result} %{remote_ip}' \
             "$preview_origin/host"); then
         break
@@ -52,7 +54,7 @@ if [[ ${status:-} != "1.1 0 $preview_tls_ip" ]]; then
     journalctl --user -u "$unit-host" -u "$unit-proxy" -n 30 --no-pager
     exit 1
 fi
-headers=$(curl -fsS --noproxy '*' --max-time 2 --head "$preview_origin/host")
+headers=$("${probe[@]}" --head "$preview_origin/host")
 if grep -qi '^Strict-Transport-Security:' <<<"$headers"; then
     printf 'The preview sent HSTS.\n' >&2
     exit 1
@@ -62,4 +64,5 @@ if [[ $(ss -Hln "sport = :$preview_tls_port" | awk '{ print $5 }') != "$preview_
     exit 1
 fi
 printf 'PASS certificate, VPN-only listener, HTTP/1.1, and no HSTS at %s\n' "$preview_origin"
-node "$checkout/apps/web/e2e/host-preview-https.mjs" "$preview_origin" <"$scratch/data/first-owner-code"
+node "$checkout/apps/web/e2e/host-preview-https.mjs" "$preview_origin" "$preview_tls_ip" \
+    <"$scratch/data/first-owner-code"

@@ -123,9 +123,18 @@ mod tests {
         assert_eq!(local.origin_header(), "http://localhost:24317");
         assert_eq!(local.rp_id, "localhost");
         for (input, expected) in [
-            ("https://chat-preview.calternal.cloud", "https://chat-preview.calternal.cloud"),
-            ("https://chat-preview.calternal.cloud:443", "https://chat-preview.calternal.cloud"),
-            ("https://chat-preview.calternal.cloud:8443", "https://chat-preview.calternal.cloud:8443"),
+            (
+                "https://chat-preview.calternal.cloud",
+                "https://chat-preview.calternal.cloud",
+            ),
+            (
+                "https://chat-preview.calternal.cloud:443",
+                "https://chat-preview.calternal.cloud",
+            ),
+            (
+                "https://chat-preview.calternal.cloud:8443",
+                "https://chat-preview.calternal.cloud:8443",
+            ),
         ] {
             let config = preview_auth(Some(input), 24319).unwrap();
             assert_eq!(config.origin_header(), expected);

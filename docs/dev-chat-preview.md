@@ -32,8 +32,12 @@ HttpOnly, SameSite=Strict `__Host-` session cookie as the localhost preview.
 
 Before the HTTPS proxy is deployed, run the disposable HTTPS smoke from the
 source checkout on the dev VM with the selected TLS port free. The smoke takes
-the real DNS and certificate path and uses a temporary host on port 24320.
-It stops its own two transient user services and removes its fixture on exit.
+the real HTTPS name and certificate and uses a temporary host on port 24320.
+The VM smoke pins the VPN address for curl and Chromium while still verifying
+TLS for the hostname. On November 29 the authoritative DNS returned the VPN
+address, while the dev VM's NetBird resolver returned NXDOMAIN. Clients need
+a resolver that returns the VPN address. The smoke stops its own two transient
+user services and removes its fixture on exit.
 
 ```sh
 ~/bin/lock-shared nix develop -c bash -e -c '

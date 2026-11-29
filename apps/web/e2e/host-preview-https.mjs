@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { ceremony, post, virtualPasskey } from "./preview-passkey.mjs";
 
-const origin = process.argv[2];
+const [origin, ip] = process.argv.slice(2);
+const { hostname } = new URL(origin);
 process.stdin.setEncoding("utf8");
 let code = "";
 for await (const chunk of process.stdin) code += chunk;
-const browser = await chromium.launch();
+const browser = await chromium.launch({
+  args: ["--no-proxy-server", `--host-resolver-rules=MAP ${hostname} ${ip}`],
+});
 try {
   const context = await browser.newContext();
   const page = await virtualPasskey(context);

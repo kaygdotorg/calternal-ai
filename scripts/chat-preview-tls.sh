@@ -12,6 +12,8 @@ else
     preview_origin="https://$preview_tls_name:$preview_tls_port"
 fi
 
+preview_tls_resolve="$preview_tls_name:$preview_tls_port:$preview_tls_ip"
+
 preview_caddyfile() {
     cat <<CADDY
 {
