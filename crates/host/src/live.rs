@@ -5,6 +5,7 @@
 //! request path. Subscriptions reuse the host's authorized `s.query` and
 //! `s.read` paths so viewer-scoped formulas and access checks are never
 //! duplicated.
+mod civil;
 mod limits;
 mod run_logs;
 mod subscribe;
@@ -141,6 +142,7 @@ enum ClientFrame {
 #[serde(deny_unknown_fields)]
 struct RecordsRequest {
     item: Uuid,
+    civil: Option<crate::query::Civil>,
     after: Option<String>,
 }
 
@@ -207,6 +209,11 @@ struct RowMetadata {
     computed: Value,
     state: Value,
     when: Value,
+    values: Value,
+    #[serde(rename = "computedValues")]
+    computed_values: Value,
+    #[serde(rename = "stateValues")]
+    state_values: Value,
 }
 
 enum Subscription {
@@ -218,10 +225,12 @@ enum Subscription {
     },
     Query {
         input: Value,
+        civil: Option<civil::Cursor>,
         last_payload: Option<blake3::Hash>,
     },
     Records {
         item: Uuid,
+        civil: Option<civil::Cursor>,
         last_anchor: Option<String>,
         last_version: u64,
         last_count: usize,
@@ -273,6 +282,7 @@ async fn serve_socket(
                 if socket.check().await.is_err() {
                     break;
                 }
+                pending_rows |= civil::rollover(&mut subs).await;
             }
             incoming = socket.recv() => {
                 let Some(Ok(message)) = incoming else { break };
@@ -376,8 +386,12 @@ async fn eval_subscription(
         Subscription::RunLog { .. } => Ok(()),
         Subscription::Query {
             input,
+            civil,
             last_payload,
         } => {
+            if let Some(civil) = civil {
+                input["civil"] = json!(civil.context);
+            }
             let mut value = host
                 .clone()
                 .trusted_call(
@@ -407,6 +421,7 @@ async fn eval_subscription(
         }
         Subscription::Records {
             item,
+            civil,
             last_anchor,
             last_version,
             last_count,
@@ -419,7 +434,7 @@ async fn eval_subscription(
                     space,
                     Call {
                         call: "s.read".into(),
-                        input: json!({ "item": item }),
+                        input: json!({ "item": item, "civil": civil.as_ref().map(|cursor| &cursor.context) }),
                         idempotency_key: None,
                         slot_selection: None,
                     },
@@ -431,6 +446,9 @@ async fn eval_subscription(
                 computed: std::mem::take(&mut value["computed"]),
                 state: std::mem::take(&mut value["state"]),
                 when: std::mem::take(&mut value["when"]),
+                values: std::mem::take(&mut value["values"]),
+                computed_values: std::mem::take(&mut value["computedValues"]),
+                state_values: std::mem::take(&mut value["stateValues"]),
             };
             let Value::Array(records) = std::mem::take(&mut value["records"]) else {
                 return Err(Error::internal("Missing record projection."));

@@ -1,6 +1,6 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
-use super::{Budget, QueryInput};
-use crate::declarations::{self, Kind};
+use super::{Budget, Clock, QueryInput};
+use crate::declarations::{self, Kind, wire};
 use crate::records::Record;
 use crate::space::{Row, Space};
 use calternal_format as format;
@@ -10,13 +10,14 @@ use uuid::Uuid;
 
 pub(super) fn page(
     kind: &Kind<'_>,
+    collection: &declarations::Collection,
     rows: &[&Row],
     inputs: &[QueryInput],
     record_rows: Option<(&Space, &[Vec<Record>])>,
     result: format::QueryResult,
     cursor: Option<Uuid>,
     limit: usize,
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<Value> {
     let start = cursor
@@ -67,6 +68,7 @@ pub(super) fn page(
             let source = rows[selected.index];
             let mut row = row(
                 kind,
+                collection,
                 source,
                 &inputs[selected.index],
                 &selected.computed,
@@ -137,10 +139,11 @@ fn map(values: &format::Fields, budget: &mut Budget) -> Result<Value> {
 
 pub(super) fn row(
     kind: &Kind<'_>,
+    collection: &declarations::Collection,
     row: &Row,
     input: &QueryInput,
     computed: &format::Fields,
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<Value> {
     let empty = format::Fields::new();
@@ -153,9 +156,9 @@ pub(super) fn row(
         })
         .collect::<Vec<_>>();
     let context = format::EvalContext {
-        today: Some(&clock.0),
-        now: Some(&clock.1),
-        offset_seconds: Some(0),
+        today: Some(&clock.today),
+        now: Some(&clock.now),
+        offset_seconds: Some(clock.offset),
         state: input.state.as_ref(),
         records: &records,
         record_positions: input.state.as_ref().map(|_| &input.record_positions),
@@ -173,28 +176,49 @@ pub(super) fn row(
             steps,
         )
     })?;
+    let computed_values = Value::Object(
+        computed
+            .iter()
+            .map(|(key, value)| {
+                let field = collection.fields.get(key).or_else(|| kind.fields.get(key));
+                (
+                    key.clone(),
+                    wire::encode(field.and_then(format::Field::result_type), value),
+                )
+            })
+            .collect(),
+    );
     let computed = map(computed, budget)?;
     let mut state = serde_json::Map::new();
+    let mut state_values = serde_json::Map::new();
     if let Some(values) = &input.state {
-        for key in kind.state.keys() {
+        for (key, field) in &kind.state {
             let value = values.get(key).unwrap_or(&format::Value::Empty);
             budget.format(key, value)?;
             state.insert(key.clone(), declarations::as_json(value));
+            state_values.insert(key.clone(), wire::encode(field.result_type(), value));
         }
     }
-    let mut result = base(row, budget)?;
+    let mut result = base(kind, row, budget)?;
+    let state_values = Value::Object(state_values);
+    budget.json("computedValues", &computed_values)?;
+    budget.json("stateValues", &state_values)?;
+    result["computedValues"] = computed_values;
+    result["stateValues"] = state_values;
     result["computed"] = computed;
     result["state"] = Value::Object(state);
     result["when"] = json!(when);
     Ok(result)
 }
 
-pub(super) fn base(row: &Row, budget: &mut Budget) -> Result<Value> {
+pub(super) fn base(kind: &Kind<'_>, row: &Row, budget: &mut Budget) -> Result<Value> {
     for (key, value) in &row.fields {
         budget.json(key, value)?;
     }
+    let values = Value::Object(wire::project_fields(&kind.fields, &row.fields)?);
+    budget.json("values", &values)?;
     Ok(
-        json!({"id":row.head.id,"kind":row.head.kind,"fields":row.fields,
+        json!({"id":row.head.id,"kind":row.head.kind,"fields":row.fields,"values":values,
         "version":row.head.version,"edited":row.head.edited}),
     )
 }

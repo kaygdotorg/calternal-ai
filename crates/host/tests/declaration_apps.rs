@@ -363,3 +363,72 @@ fn named_total_failure_is_distinct_from_empty() {
     assert_eq!(errors.len(), 1);
     assert!(errors["broken"].is_string());
 }
+
+#[test]
+fn typed_values_keep_decimals_money_and_civil_types() {
+    let f = Fixture::new();
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::create_dir(bundle.path().join("kinds")).unwrap();
+    std::fs::write(
+        bundle.path().join("plugin.md"),
+        "---\nplugin: exact\nname: Exact values\nversion: 1.0.0\nformat: 1\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.path().join("kinds/samples.md"),
+        r#"---
+kind: samples
+name: Sample
+format: 1
+folder: Samples
+editable: outside
+fields:
+  exact: number
+  money: money EUR
+  nested: list(list(number))
+  tags: tags
+  date: date
+  floating: time
+  instant: time
+  enabled: yes/no
+  word: text
+  day: date, default today
+  shown: = today()
+---
+A sample with exact values.
+"#,
+    )
+    .unwrap();
+    f.host
+        .install_local(f.owner, f.space, bundle.path(), false)
+        .unwrap();
+    let id = f.add(
+        "exact.samples",
+        json!({
+            "exact":"9007199254740993","money":"12.50 EUR",
+            "nested":[["9007199254740993","0.125"]],"tags":["work/now"],
+            "date":"2026-11-29", "floating":"2026-11-29T09:00:00",
+            "instant":"2026-11-29T09:00:00-05:00","enabled":false,"word":"false",
+        }),
+        "",
+    );
+    let civil = json!({"date":"2026-11-29","zone":"America/New_York"});
+    let read = f
+        .call("s.read", json!({"item":id,"civil":civil}), None)
+        .unwrap();
+    let query = f.query(json!({"from":"exact.samples","civil":civil}));
+    let row = &query["rows"][0];
+    assert_eq!(read["values"], row["values"]);
+    assert_eq!(read["computedValues"], row["computedValues"]);
+    assert_eq!(row["computedValues"]["shown"], "2026-11-29");
+    let values = &row["values"];
+    assert_eq!(values["exact"], "9007199254740993");
+    assert_eq!(values["money"], "12.5 EUR");
+    assert_eq!(values["nested"], json!([["9007199254740993", "0.125"]]));
+    assert_eq!(values["tags"], json!(["work/now"]));
+    assert_eq!(values["date"], "2026-11-29");
+    assert_eq!(values["floating"], "2026-11-29T09:00:00");
+    assert_eq!(values["instant"], "2026-11-29T09:00:00-05:00");
+    assert_eq!(values["enabled"], false);
+    assert_eq!(values["word"], "false");
+}

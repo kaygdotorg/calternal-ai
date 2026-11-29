@@ -247,6 +247,9 @@ fn fields_json(fields: &BTreeMap<String, Field>) -> Map<String, Value> {
         if let Some(FieldType::List(item)) = &field.field_type {
             view["itemType"] = json!(field_type(item));
         }
+        if field.field_type == Some(FieldType::Tags) {
+            view["itemType"] = json!("text");
+        }
         if let Some(default) = field.default.as_ref().and_then(constant) {
             view["default"] = default;
         }
@@ -276,6 +279,7 @@ fn field_type(field: &FieldType) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Tags => "list(text)".into(),
         Url => "url".into(),
         Link(target) => format!("link({target})"),
         Person => "person".into(),

@@ -88,6 +88,18 @@ impl Expression {
         external(&self.root)
     }
 
+    /// Return the contextual default name for the built-in clock expressions.
+    pub fn clock_default(&self) -> Option<&str> {
+        match &self.root.kind {
+            NodeKind::Call(name, args)
+                if args.is_empty() && matches!(name.as_str(), "today" | "now") =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
     /// Borrow the value when the expression is a single literal. No evaluation
     /// or context lookup is performed.
     pub fn literal(&self) -> Option<&Value> {

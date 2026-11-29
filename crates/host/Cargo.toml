@@ -12,6 +12,7 @@ blake3.workspace = true
 percent-encoding.workspace = true
 getrandom.workspace = true
 calternal-auth.workspace = true
+calternal-core.workspace = true
 calternal-plugin-host = { workspace = true, features = ["operations"] }
 calternal-format = { path = "../format" }
 calternal-machine = { path = "../machine" }

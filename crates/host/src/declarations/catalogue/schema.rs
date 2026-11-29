@@ -27,6 +27,7 @@ pub(super) fn value_type(owner: &str, field: Option<&FieldType>) -> Value {
                 .collect();
             return json!({"type":"choice","options":options});
         }
+        Tags => "tags",
         Url => "url",
         Link(target) => {
             let kind = target.strip_suffix(" records");
@@ -53,6 +54,15 @@ pub(super) fn value_type(owner: &str, field: Option<&FieldType>) -> Value {
 }
 
 pub(super) fn field(owner: &str, id: &str, field: &Field, result: Option<&FieldType>) -> Value {
+    let default = field.default.as_ref().and_then(|expression| {
+        if let Some(value) = expression.literal() {
+            Some(json!({"type":"literal","value":super::super::wire::encode(result, value)}))
+        } else {
+            expression
+                .clock_default()
+                .map(|source| json!({"type":"context","source":source}))
+        }
+    });
     json!({
         "id":id,
         "label":id,
@@ -60,6 +70,7 @@ pub(super) fn field(owner: &str, id: &str, field: &Field, result: Option<&FieldT
         "required":field.required,
         "clearable":!field.required && field.field_type.is_some(),
         "computed":field.expression.is_some(),
+        "default":default,
         "badge":field.is_badge(),
         "mark":field.mark,
         "prefill":field.prefill.as_ref().map(|field| json!({"type":"field","id":field})),

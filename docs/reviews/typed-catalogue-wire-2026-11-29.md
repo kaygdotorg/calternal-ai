@@ -62,3 +62,45 @@ unqualified IDs, row strings and view column strings; and the old
 operation form, assignment shortcuts and slot target fields. Remove
 that envelope with the old collection ID spelling once the client
 no longer uses them.
+
+## Typed values
+
+A row from `s.query` or `s.read` carries its stored values in `values`,
+formula output in `computedValues`, and per-viewer values in
+`stateValues`. Live rows and record-window metadata use the same
+fields. A record's `values` uses its record schema. A result with a
+dynamic schema includes a type and value discriminator. Fixed schemas
+supply the type outside the value. Numbers are decimal strings, including
+numbers inside lists. Money uses an exact amount and currency string.
+
+An optional `civil` object on a query, detail read or live subscription
+carries the client date and IANA zone. Query and detail share the same
+evaluation clock. A live subscription advances its date when the local
+day changes. Declared defaults use `{"type":"literal","value":false}` or
+`{"type":"context","source":"today"}`.
+
+```json
+{
+  "id":"f72c5864-e8ca-4509-b9f1-9e8e2d21008b",
+  "kind":"exact.samples",
+  "version":2,
+  "values":{
+    "exact":"9007199254740993",
+    "money":"12.5 EUR",
+    "nested":[["9007199254740993","0.125"]],
+    "tags":["work/now"],
+    "date":"2026-11-29",
+    "floating":"2026-11-29T09:00:00",
+    "instant":"2026-11-29T09:00:00-05:00",
+    "enabled":false,
+    "word":"false"
+  },
+  "computedValues":{"shown":"2026-11-29"},
+  "stateValues":{}
+}
+```
+
+Remove the legacy row and record `fields`, row `computed` and row
+`state` projections after the browser reads the typed fields. Stop
+accepting JSON numbers for a typed Number input once old callers send
+decimal strings.

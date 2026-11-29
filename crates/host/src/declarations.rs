@@ -3,9 +3,10 @@ mod admission;
 pub(crate) mod browser;
 mod catalogue;
 pub(crate) mod refusals;
+pub(crate) mod wire;
 
 use calternal_format as format;
-use calternal_types::{AccountId, Error, Result};
+use calternal_types::{Error, Result};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::ops::Deref;
@@ -175,29 +176,7 @@ pub(crate) fn apply_fields(
 }
 
 pub(crate) fn accepts(field: &FieldType, value: &Value) -> bool {
-    match field {
-        FieldType::Bool => value.is_boolean(),
-        FieldType::Text => value.as_str().is_some_and(|v| !v.contains(['\r', '\n'])),
-        FieldType::LongText | FieldType::Link(_) => value.is_string(),
-        FieldType::Number(units) => units.is_empty() && value.is_number(),
-        FieldType::Person => value
-            .as_str()
-            .is_some_and(|id| AccountId::parse(id).is_ok()),
-        FieldType::Time => value.as_str().is_some_and(|raw| {
-            time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339).is_ok()
-        }),
-        FieldType::Date | FieldType::When | FieldType::Url | FieldType::Repeat => value
-            .as_str()
-            .is_some_and(|text| field.accepts_value(&format::Value::Text(text.into()))),
-        FieldType::Anchor => value.as_str().is_some_and(crate::records::valid_anchor),
-        FieldType::Choice(options) => value
-            .as_str()
-            .is_some_and(|selected| options.iter().any(|option| option.value == selected)),
-        FieldType::List(item) => value
-            .as_array()
-            .is_some_and(|items| items.iter().all(|value| accepts(item, value))),
-        _ => false,
-    }
+    !matches!(field, FieldType::Data) && wire::decode(field, value).is_ok()
 }
 
 pub(crate) fn field_default(field: &Field) -> Result<Option<Value>> {

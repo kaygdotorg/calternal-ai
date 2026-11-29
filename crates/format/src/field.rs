@@ -91,6 +91,8 @@ pub enum FieldType {
     Duration,
     /// One text value in declaration order.
     Choice(Vec<Choice>),
+    /// Slash-delimited tags in input order.
+    Tags,
     /// An absolute HTTP, HTTPS or mailto address.
     Url,
     /// An item reference, optionally to a record in that kind.
@@ -257,7 +259,7 @@ fn field_type(text: &str, site: Site) -> Result<FieldType, Diagnostic> {
         "when" => T::When,
         "duration" => T::Duration,
         "durations" => list(T::Duration),
-        "tags" => list(T::Text),
+        "tags" => T::Tags,
         "url" => T::Url,
         "person" => T::Person,
         "people" => list(T::Person),
@@ -461,13 +463,28 @@ pub(crate) fn coerce(kind: &FieldType, value: &Value, site: Site) -> Result<Valu
         }
         T::Data if matches!(value, Value::Map(_)) => value.clone(),
         T::Place if matches!(value, Value::Map(map) if valid_place(map)) => value.clone(),
-        T::List(sub) => {
+        T::Tags => {
             let values = match value {
                 Value::List(values) => values.clone(),
-                Value::Text(text) if **sub == T::Text => text
+                Value::Text(text) => text
                     .split(',')
                     .map(|tag| Value::Text(tag.trim().trim_start_matches('#').into()))
                     .collect(),
+                _ => return Err(invalid()),
+            };
+            if values.iter().any(|value| {
+                !matches!(value, Value::Text(tag)
+                if !tag.is_empty() && !tag.starts_with('#')
+                    && !tag.chars().any(char::is_whitespace)
+                    && tag.split('/').all(|part| !part.is_empty()))
+            }) {
+                return Err(site.error("Use nonempty tags without spaces or #"));
+            }
+            Value::List(values)
+        }
+        T::List(sub) => {
+            let values = match value {
+                Value::List(values) => values.clone(),
                 _ => return Err(invalid()),
             };
             Value::List(
@@ -502,10 +519,16 @@ pub(crate) fn coerce(kind: &FieldType, value: &Value, site: Site) -> Result<Valu
 }
 
 impl FieldType {
+    /// Convert a parsed value to its declared type with the item grammar.
+    /// The returned number or currency amount retains its exact decimal representation.
+    pub fn coerce_value(&self, value: &Value) -> Result<Value, Diagnostic> {
+        coerce(self, value, Site::START)
+    }
+
     /// Check a value using the same coercion as item and operation validation.
     /// Validation is in memory and bounded by the supplied value and type.
     pub fn accepts_value(&self, value: &Value) -> bool {
-        coerce(self, value, Site::START).is_ok()
+        self.coerce_value(value).is_ok()
     }
 }
 

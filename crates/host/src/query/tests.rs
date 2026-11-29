@@ -36,6 +36,7 @@ fn query_charges_declared_viewer_defaults_before_every_candidate_copy() {
         hash: [0; 32],
     };
     let input = || Query {
+        civil: None,
         from: Some("sample.entries".into()),
         collection: None,
         filter: None,
