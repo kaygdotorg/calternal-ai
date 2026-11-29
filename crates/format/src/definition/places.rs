@@ -17,6 +17,10 @@ pub struct Slot {
     pub recommended: Option<String>,
     /// An operation in this plugin declaring the input schema for the slot.
     pub input_operation: Option<String>,
+    /// Qualified operation ID resolved at install.
+    pub resolved_operation: Option<String>,
+    /// Qualified kind ID owning the resolved operation.
+    pub target_kind: Option<String>,
     pub(crate) input_site: Site,
     /// Display label when declared.
     pub label: Option<String>,
@@ -35,6 +39,8 @@ pub struct ComposerBindings {
     pub quote: Option<String>,
     pub(crate) text_site: Site,
     pub(crate) draft_site: Site,
+    /// Local single person-picked slot selected by this composer gesture.
+    pub picker: Option<String>,
     pub(crate) quote_site: Site,
 }
 
@@ -109,6 +115,8 @@ pub(super) fn slot(place: &Section<'_>) -> Result<Slot, Diagnostic> {
         picked_by_space: *picker == "picked by space",
         recommended: None,
         input_operation: None,
+        resolved_operation: None,
+        target_kind: None,
         input_site: place.site,
         label: None,
         composer,
@@ -156,6 +164,7 @@ fn composer<'a, 'b>(
         text: input.into(),
         draft: None,
         quote: None,
+        picker: None,
         text_site,
         draft_site: text_site,
         quote_site: text_site,
@@ -175,6 +184,13 @@ fn composer<'a, 'b>(
         bindings.quote_site = site.after("quote ");
         lines::field_name(input, bindings.quote_site)?;
         bindings.quote = Some(input.into());
+        rest = &rest[1..];
+    }
+    if let Some(&(clause, site)) = rest.first()
+        && let Some(picker) = clause.strip_prefix("pick ")
+    {
+        lines::id(picker, site.after("pick "))?;
+        bindings.picker = Some(picker.into());
         rest = &rest[1..];
     }
     Ok((bindings, rest))
@@ -255,7 +271,7 @@ pub(super) fn fill(place: &Section<'_>) -> Result<Fill, Diagnostic> {
     })
 }
 
-fn quoted(value: &str, site: Site) -> Result<String, Diagnostic> {
+pub(crate) fn quoted(value: &str, site: Site) -> Result<String, Diagnostic> {
     if !value.starts_with('"') {
         return Err(site.error("Put the display text in double quotes"));
     }

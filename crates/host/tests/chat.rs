@@ -528,3 +528,6 @@ fn save_checks_cover_shell_and_worker_and_refuse_unwired_context() {
         }
     }
 }
+
+#[path = "chat/refusals.rs"]
+mod refusals;

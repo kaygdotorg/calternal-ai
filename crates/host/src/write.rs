@@ -184,11 +184,19 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
                 operation(&declaration, actor, "add", None)?;
                 let mut stored = Fields::new();
                 apply_fields(&declaration.fields, &mut stored, fields, true)?;
+                let escaped = records::escape_body(body.as_deref().unwrap_or(declaration.template));
+                let bytes =
+                    write_item("---\n---\n", &stored, Some(&escaped), &declaration)?.into_bytes();
+                space.check_refusals(
+                    kind.split_once('.').expect("qualified kind").0,
+                    declaration.compiled,
+                    "add",
+                    None,
+                    &stored,
+                    body.as_deref(),
+                )?;
                 let id = Uuid::now_v7();
                 let path = path_for(space, &declaration, &stored, id, None, &working)?;
-                let body = records::escape_body(body.as_deref().unwrap_or(declaration.template));
-                let bytes =
-                    write_item("---\n---\n", &stored, Some(&body), &declaration)?.into_bytes();
                 let size = bytes.len() as u64;
                 let head = Head {
                     id,

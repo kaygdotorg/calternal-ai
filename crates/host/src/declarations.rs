@@ -1,6 +1,7 @@
 //! Adapter from verified bundle bytes and JSON values to the pure format engine.
 mod admission;
 pub(crate) mod browser;
+pub(crate) mod refusals;
 
 use calternal_format as format;
 use calternal_types::{AccountId, Error, Result};
@@ -106,6 +107,7 @@ pub(crate) fn parse_plugin(
     )
     .map_err(invalid)?;
     admission::check(&plugin)?;
+    refusals::check_targets(&plugin, installed)?;
     for kind in plugin.kinds.values() {
         if kind.plus_marked_folders
             || kind.unique.is_some()
@@ -189,7 +191,7 @@ pub(crate) fn accepts(field: &FieldType, value: &Value) -> bool {
         FieldType::Anchor => value.as_str().is_some_and(crate::records::valid_anchor),
         FieldType::Choice(options) => value
             .as_str()
-            .is_some_and(|selected| options.iter().any(|option| option == selected)),
+            .is_some_and(|selected| options.iter().any(|option| option.value == selected)),
         FieldType::List(item) => value
             .as_array()
             .is_some_and(|items| items.iter().all(|value| accepts(item, value))),
