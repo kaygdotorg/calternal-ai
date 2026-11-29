@@ -39,22 +39,15 @@ try {
     socket.onmessage = (message) => {
       clearTimeout(timeout);
       socket.close();
-      resolve(JSON.parse(message.data));
+      resolve(message.data);
     };
     socket.onerror = () => {
       clearTimeout(timeout);
       reject(new Error("Live WebSocket failed"));
     };
   }), session);
-  assert.deepEqual(ready, { type: "ready", account: session.account, space: session.space });
+  assert.deepEqual(JSON.parse(ready), { type: "ready", account: session.account, space: session.space });
   console.log("PASS authenticated WebSocket received its ready frame through TLS");
-
-  const foreign = await context.request.post(`${origin}/v1/auth/logout`, {
-    headers: { Origin: "https://foreign.invalid" }, data: {},
-  });
-  assert.equal(foreign.status(), 403);
-  assert.equal((await status()).session.account, session.account);
-  console.log("PASS a different Origin received 403 and the session stayed signed in");
 } finally {
   await browser.close();
 }

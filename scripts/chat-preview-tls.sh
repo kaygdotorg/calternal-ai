@@ -3,6 +3,8 @@
 preview_tls_name=chat-preview.calternal.cloud
 preview_tls_ip=10.69.69.237
 preview_tls_files="$HOME/.config/calternal-preview-tls"
+preview_https_instance=chat-preview-https
+preview_https_root="$HOME/Developer/lanes/$preview_https_instance"
 IFS= read -r preview_min_port </proc/sys/net/ipv4/ip_unprivileged_port_start
 if (( preview_min_port <= 443 )); then
     preview_tls_port=443

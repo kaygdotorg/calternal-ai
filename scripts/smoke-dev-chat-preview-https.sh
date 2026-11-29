@@ -6,6 +6,10 @@ umask 077
 checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 source "$checkout/scripts/chat-preview-tls.sh"
 port=24320
+# Share the HTTPS deploy lock so the owner proxy cannot take over during smoke.
+mkdir -p "$preview_https_root"
+exec 9>"$preview_https_root/deploy.lock"
+flock 9
 for listener in "$port" "$preview_tls_port"; do
     if [[ -n $(ss -Hln "sport = :$listener") ]]; then
         printf 'HTTPS smoke requires free port %s.\n' "$listener" >&2
@@ -36,6 +40,7 @@ systemd-run --user --collect --unit="$unit-host" --property=UMask=0077 \
     "$checkout/plugins-v2/calternal-chat" "$checkout/plugins-v2/calternal-chat-claude-code" \
     "$port" --origin "$preview_origin"
 systemd-run --user --collect --unit="$unit-proxy" --property=UMask=0077 \
+    --setenv="XDG_DATA_HOME=$scratch" --setenv="XDG_CONFIG_HOME=$scratch" \
     "$(command -v caddy)" run --config "$scratch/Caddyfile" --adapter caddyfile
 
 # Pin the route on this VM. Curl and Chromium still verify the real TLS name.
@@ -64,5 +69,14 @@ if [[ $(ss -Hln "sport = :$preview_tls_port" | awk '{ print $5 }') != "$preview_
     exit 1
 fi
 printf 'PASS certificate, VPN-only listener, HTTP/1.1, and no HSTS at %s\n' "$preview_origin"
+logout=(curl -sS --noproxy '*' --resolve "$preview_tls_resolve" --max-time 2
+    --output /dev/null --write-out '%{http_code}' --header 'Content-Type: application/json'
+    --data '{}' "$preview_origin/v1/auth/logout")
+if [[ $("${logout[@]}" --header "Origin: $preview_origin") != 204 ||
+      $("${logout[@]}" --header 'Origin: https://foreign.invalid') != 403 ]]; then
+    printf 'Expected logout to accept the preview origin and refuse a different Origin.\n' >&2
+    exit 1
+fi
+printf 'PASS a different Origin received HTTP 403\n'
 node "$checkout/apps/web/e2e/host-preview-https.mjs" "$preview_origin" "$preview_tls_ip" \
     <"$scratch/data/first-owner-code"

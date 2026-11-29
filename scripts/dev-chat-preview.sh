@@ -42,7 +42,7 @@ case "${1:-}" in
     "") ;;
     --https)
         source "$checkout/scripts/chat-preview-tls.sh"
-        instance=chat-preview-https
+        instance=$preview_https_instance
         port=24319
         origin_args=" --origin $preview_origin"
         PREVIEW_HTTPS_RELEASE=1
@@ -141,6 +141,8 @@ Wants=$unit
 
 [Service]
 WorkingDirectory=$unit_root
+Environment=XDG_DATA_HOME=$unit_root/caddy-data
+Environment=XDG_CONFIG_HOME=$unit_root/caddy-config
 ExecStart=$unit_root/current/caddy run --config $unit_root/current/Caddyfile --adapter caddyfile
 Restart=on-failure
 RestartSec=3
