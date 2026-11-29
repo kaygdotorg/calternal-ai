@@ -534,3 +534,6 @@ mod refusals;
 
 #[path = "chat/extensions.rs"]
 mod extensions;
+
+#[path = "chat/clock.rs"]
+mod clock;

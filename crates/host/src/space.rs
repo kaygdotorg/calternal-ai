@@ -141,7 +141,7 @@ pub(crate) struct Space {
     pub(crate) owner_display: Option<(AccountId, String)>,
     pub(crate) recovery_needed: bool,
     pub(crate) next_trash_check: i64,
-    pub(crate) projection_day: time::Date,
+    pub(crate) zones: crate::clock::Zones,
     _lock: DataLock,
 }
 
@@ -207,6 +207,7 @@ impl Space {
         };
         let mut space = Self {
             refusal_policy: declarations::refusals::Policy::open(&db)?,
+            zones: crate::clock::Zones::open(&db)?,
             db,
             files,
             pending_dir: Folder::open_existing(&pending).map_err(internal)?,
@@ -227,7 +228,6 @@ impl Space {
             owner_display: None,
             recovery_needed: true,
             next_trash_check: 0,
-            projection_day: time::OffsetDateTime::now_utc().date(),
             _lock: lock,
         };
         space.recover()?;

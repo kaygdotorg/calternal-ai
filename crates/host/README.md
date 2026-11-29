@@ -62,9 +62,12 @@ declared stored and computed fields and the Markdown body when declared.
 Grouped collections return per-row group keys and group totals over all
 matched rows, before pagination. The catalogue supplies field types,
 collection views, operations and declared presentation metadata. Formula
-reads use the current UTC date. Resident spaces invalidate live projections
-on their first successful maintenance sweep after the UTC date changes.
-A busy space can defer invalidation until its next successful sweep.
+reads accept a civil clock such as
+`"clock":{"date":"2026-11-29","zone":"America/New_York"}`. The host
+checks that date in the named IANA zone. A person's latest accepted
+zone is saved. Each person with a live window has one timer for the next
+midnight in their saved zone. Live query refreshes reuse the subscription's
+zone. An unconfigured zone starts at UTC.
 
 ## Coded plugins on the personal-space host
 

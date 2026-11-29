@@ -1,4 +1,5 @@
 use super::*;
+use calternal_types::AccountId;
 
 #[test]
 fn slice_after_returns_only_subsequent_records_in_order() {
@@ -33,9 +34,9 @@ fn hub_notifies_only_matching_space() {
     let mut other_space = Hub::default();
     let owner = AccountId::new();
     let other = AccountId::new();
-    let mut rx1 = hub.subscribe(owner);
-    let mut rx1_other = hub.subscribe(other);
-    let mut rx2 = other_space.subscribe(owner);
+    let mut rx1 = hub.subscribe(owner, crate::clock::Zone::utc());
+    let mut rx1_other = hub.subscribe(other, crate::clock::Zone::utc());
+    let mut rx2 = other_space.subscribe(owner, crate::clock::Zone::utc());
     hub.notify(None);
     assert!(rx1.try_recv().is_ok());
     assert!(rx1_other.try_recv().is_ok());

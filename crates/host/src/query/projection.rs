@@ -1,5 +1,6 @@
 //! Serialize authorized query rows, pagination and aggregate evidence.
 use super::{Budget, QueryInput};
+use crate::clock::Clock;
 use crate::declarations::{self, Kind};
 use crate::records::Record;
 use crate::space::{Row, Space};
@@ -16,7 +17,7 @@ pub(super) fn page(
     result: format::QueryResult,
     cursor: Option<Uuid>,
     limit: usize,
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<Value> {
     let start = cursor
@@ -140,7 +141,7 @@ pub(super) fn row(
     row: &Row,
     input: &QueryInput,
     computed: &format::Fields,
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<Value> {
     let empty = format::Fields::new();
@@ -153,13 +154,10 @@ pub(super) fn row(
         })
         .collect::<Vec<_>>();
     let context = format::EvalContext {
-        today: Some(&clock.0),
-        now: Some(&clock.1),
-        offset_seconds: Some(0),
         state: input.state.as_ref(),
         records: &records,
         record_positions: input.state.as_ref().map(|_| &input.record_positions),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     let when = budget.work(|steps| {
         format::operation_conditions_bounded(

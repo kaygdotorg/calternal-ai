@@ -9,6 +9,7 @@ pub(crate) use state::state;
 #[cfg(test)]
 mod tests;
 
+use crate::clock::{ClientClock, Clock};
 use crate::declarations::{self, Collection, FieldType, Kind};
 use crate::internal;
 use crate::records::Record;
@@ -29,6 +30,7 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
+    clock: Option<ClientClock>,
     from: Option<String>,
     collection: Option<String>,
     #[serde(rename = "where")]
@@ -46,10 +48,21 @@ pub(crate) struct Query {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Read {
     item: Uuid,
+    clock: Option<ClientClock>,
 }
 
-pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value> {
-    select(space, actor, input, None)
+pub(crate) fn query(space: &mut Space, actor: &Actor, input: Query) -> Result<Value> {
+    live_query(space, actor, input, false)
+}
+
+pub(crate) fn live_query(
+    space: &mut Space,
+    actor: &Actor,
+    input: Query,
+    refresh: bool,
+) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), refresh)?;
+    select(space, actor, input, &clock, None)
 }
 
 pub(crate) fn open_extension(
@@ -86,15 +99,16 @@ pub(crate) fn open_extension(
     if input.as_object().is_none_or(|input| !input.is_empty()) {
         return Err(Error::invalid_input("This open operation takes no inputs."));
     }
-    let mut query: Query = crate::decode(serde_json::json!({ "from": &qualified }))?;
-    query.limit = Some(200);
-    select(space, actor, query, Some((binding, name))).map(Some)
+    let query = crate::decode(serde_json::json!({ "from": &qualified }))?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
+    select(space, actor, query, &clock, Some((binding, name))).map(Some)
 }
 
 fn select(
     space: &Space,
     actor: &Actor,
     input: Query,
+    clock: &Clock,
     open: Option<(declarations::extensions::Binding<'_>, String)>,
 ) -> Result<Value> {
     let (from, collection) = match (&input.from, &input.collection) {
@@ -146,7 +160,6 @@ fn select(
         .transpose()
         .map_err(|_| Error::invalid_input("Invalid query cursor."))?;
     let mut budget = Budget::default();
-    let clock = declarations::clock()?;
     let mut search = search::Search::new(input.search.as_deref(), &kind.search)?;
     let mut rows = Vec::new();
     let mut inputs = Vec::new();
@@ -158,14 +171,9 @@ fn select(
         } else {
             budget.records(space, row.head.id)?
         };
-        let candidate = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
+        let candidate = query_input(space, actor, &kind, row, &records, clock, &mut budget)?;
         if let Some((binding, operation)) = &open {
-            let context = format::EvalContext {
-                today: Some(&clock.0),
-                now: Some(&clock.1),
-                offset_seconds: Some(0),
-                ..format::EvalContext::default()
-            };
+            let context = format::EvalContext { ..clock.context() };
             let visible = budget.work(|steps| {
                 binding.extension.open_matches(
                     &binding.manifest.id,
@@ -198,7 +206,7 @@ fn select(
             offset: 0,
             limit: rows.len(),
         },
-        &clock,
+        clock,
         &|index, row| search.matches(index, row),
         &mut budget,
     )?;
@@ -210,12 +218,13 @@ fn select(
         result,
         cursor,
         limit,
-        &clock,
+        clock,
         &mut budget,
     )
 }
 
-pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
+pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Value> {
+    let clock = space.civil_clock(actor, input.clock.as_ref(), false)?;
     let row = space.row(input.item)?;
     space.permits(actor, &row.head.kind, false)?;
     let kind = space.kind(&row.head.kind)?;
@@ -233,7 +242,6 @@ pub(crate) fn read(space: &Space, actor: &Actor, input: Read) -> Result<Value> {
     } else {
         let mut collection = ad_hoc(None, &[])?;
         collection.ignoring_default = true;
-        let clock = declarations::clock()?;
         let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
         let result = execute(
             &collection,
@@ -306,7 +314,7 @@ fn query_input(
     kind: &Kind<'_>,
     row: &Row,
     records: &[Record],
-    clock: &(String, String),
+    clock: &Clock,
     budget: &mut Budget,
 ) -> Result<QueryInput> {
     let owner = kind.id.split_once('.').expect("qualified kind").0;
@@ -376,12 +384,7 @@ fn query_input(
             fields: &empty,
             metadata: &empty,
         };
-        let context = format::EvalContext {
-            today: Some(&clock.0),
-            now: Some(&clock.1),
-            offset_seconds: Some(0),
-            ..format::EvalContext::default()
-        };
+        let context = format::EvalContext { ..clock.context() };
         for (name, field) in &kind.state {
             if !state.contains_key(name)
                 && let Some(default) = &field.default
@@ -424,12 +427,7 @@ fn query_input(
     }
     let mut added = format::Fields::new();
     let mut added_computed = format::Fields::new();
-    let context = format::EvalContext {
-        today: Some(&clock.0),
-        now: Some(&clock.1),
-        offset_seconds: Some(0),
-        ..format::EvalContext::default()
-    };
+    let context = format::EvalContext { ..clock.context() };
     for binding in space.extensions(actor, kind.id, kind.compiled) {
         let stored = declarations::extensions::values(&binding, &row.fields)?;
         let mut scoped = fields.clone();
@@ -483,7 +481,7 @@ pub(crate) fn contains(
     } else {
         budget.records(space, row.head.id)?
     };
-    let clock = declarations::clock()?;
+    let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
     let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
     let page = format::Page {
         offset: 0,
@@ -507,7 +505,7 @@ fn execute(
     kind: &Kind<'_>,
     inputs: &[QueryInput],
     page: format::Page,
-    clock: &(String, String),
+    clock: &Clock,
     matches_row: &dyn Fn(usize, format::Row<'_>) -> bool,
     budget: &mut Budget,
 ) -> Result<format::QueryResult> {
@@ -551,11 +549,8 @@ fn execute(
         })
         .collect::<BTreeMap<_, _>>();
     let context = format::EvalContext {
-        today: Some(&clock.0),
-        now: Some(&clock.1),
-        offset_seconds: Some(0),
         rows: Some(&contexts),
-        ..format::EvalContext::default()
+        ..clock.context()
     };
     budget.work(|steps| {
         format::evaluate_query_bounded(
