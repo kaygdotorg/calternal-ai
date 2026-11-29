@@ -2,9 +2,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 const source = relative => readFile(new URL(`../../../crates/${relative}`, import.meta.url), "utf8");
-const [write, query, wire] = await Promise.all([
+const [write, query, clock, wire] = await Promise.all([
   source("host/src/write.rs"),
   source("host/src/query.rs"),
+  source("host/src/query/clock.rs"),
   source("plugin-host/src/operations/wire.rs"),
 ]);
 
@@ -18,7 +19,7 @@ function body(source, signature) {
 const fieldTypes = new Map([
   ["Fields", "Fields"], ["String", "string"], ["Uuid", "ItemId"],
   ["records::Input", "RecordBody"], ["u64", "number"], ["usize", "number"],
-  ["Vec<String>", "readonly string[]"], ["bool", "boolean"],
+  ["Vec<String>", "readonly string[]"], ["bool", "boolean"], ["Civil", "CivilContext"],
 ]);
 const property = (name, rustType, attrs) => {
   const option = /^Option<(.+)>$/.exec(rustType);
@@ -36,7 +37,7 @@ function fields(lines, spaces) {
       attrs += line;
       continue;
     }
-    const match = new RegExp(`^ {${spaces}}(\\w+): (.+),$`).exec(line);
+    const match = new RegExp(`^ {${spaces}}(?:pub\\(crate\\) )?(\\w+): (.+),$`).exec(line);
     if (!match) throw Error(`Unsupported host field declaration ${line}`);
     declarations.push([match[1], property(match[1], match[2], attrs)]);
     attrs = "";
@@ -48,6 +49,9 @@ const fieldDocs = {
   collection: "Qualified collection name.",
   filter: "Formula predicate evaluated by the host.",
   sort: "Ordered sort expressions, up to eight for an ad hoc query.",
+  civil: "Date and IANA time zone supplied by the viewer.",
+  date: "Civil date in YYYY-MM-DD form.",
+  zone: "IANA time-zone name.",
   search: "Case-insensitive substring in the kind’s declared search fields.",
   operation: "Name of the declared operation to evaluate on the current item.",
   cursor: "Opaque cursor from the previous page.",
@@ -130,7 +134,13 @@ const changeShape = ([name, args]) => [
   "    }",
 ].join("\n");
 
-const generated = `/** A kind query or a stored collection query accepted by the standalone host. */
+const civilFields = fields(body(clock, "pub(crate) struct Civil"), 4);
+const generated = `/** Civil context for viewer-scoped evaluation. */
+export interface CivilContext {
+${[...civilFields].map(([name, declaration]) => fieldLine(name, declaration, "  ")).join("\n")}
+}
+
+/** A kind query or a stored collection query accepted by the standalone host. */
 export type Query =
   | {
 ${queryShape("from", ["collection"])}

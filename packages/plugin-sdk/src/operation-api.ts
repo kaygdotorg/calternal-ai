@@ -1,6 +1,14 @@
 /** Author-facing coded operations for the primitives-only plugin host. @module */
 
 // BEGIN HOST OPERATION CONTRACT
+/** Civil context for viewer-scoped evaluation. */
+export interface CivilContext {
+  /** Civil date in YYYY-MM-DD form. */
+  "date": string;
+  /** IANA time-zone name. */
+  "zone": string;
+}
+
 /** A kind query or a stored collection query accepted by the standalone host. */
 export type Query =
   | {
@@ -12,6 +20,8 @@ export type Query =
       "sort"?: readonly string[];
       /** Case-insensitive substring in the kind’s declared search fields. */
       "search"?: string;
+      /** Date and IANA time zone supplied by the viewer. */
+      "civil"?: CivilContext;
       /** Opaque cursor from the previous page. */
       "cursor"?: string;
       /** Page size up to 200. */
@@ -24,6 +34,8 @@ export type Query =
       "collection": string;
       /** Case-insensitive substring in the kind’s declared search fields. */
       "search"?: string;
+      /** Date and IANA time zone supplied by the viewer. */
+      "civil"?: CivilContext;
       /** Opaque cursor from the previous page. */
       "cursor"?: string;
       /** Page size up to 200. */
