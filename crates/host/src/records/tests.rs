@@ -240,7 +240,7 @@ fn the_author_can_edit_only_inside_the_declared_window() {
 fn recovered_append_keeps_authenticated_milliseconds() {
     let mut f = Fixture::new();
     let head = f.add("Precise");
-    let at = calternal_types::now_ms().div_euclid(60_000) * 60_000 + 59_123;
+    let at = head.edited.div_euclid(60_000) * 60_000 - 877;
     let tail = f.prepare_at(&head, at);
     f.append_uncommitted(&head, &tail);
     let f = f.reopen();

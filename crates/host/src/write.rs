@@ -291,7 +291,7 @@ pub(crate) fn write(
             return Err(Error::new(ErrorCode::TooLarge, "The item exceeds 32 MiB."));
         }
         current.row.head.version += 1;
-        current.row.head.edited = now;
+        current.row.head.edited = current.row.head.edited.max(now);
         current.row.head.length = current.bytes.len() as u64;
         outputs.push(json!({"id":item,"version":current.row.head.version}));
         if let Some(anchor) = &anchor {

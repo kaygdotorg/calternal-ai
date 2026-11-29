@@ -328,7 +328,7 @@ pub(crate) fn make_append(
     record.hash = space.hash(&bytes);
     let mut next = head.clone();
     next.version += 1;
-    next.edited = now;
+    next.edited = next.edited.max(now);
     next.length += record.length;
     if next.length > crate::space::ITEM_BYTES as u64 {
         return Err(Error::new(
