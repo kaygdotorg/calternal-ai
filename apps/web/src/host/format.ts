@@ -1,15 +1,18 @@
 /**
  * Generic formatting, server-evaluated `when` filtering, computed field lookup,
- * slot filler resolution, and form/action derivation from `s.declarations`.
- * Contains zero hardcoded knowledge of any specific plugin or kind.
+ * slot filler resolution, typed group keys, board transition resolution, and
+ * form/action derivation from `s.declarations`.
+ * Contains zero hardcoded knowledge of any specific plugin, kind, or field name.
  */
 import type {
   CollectionDecl,
   FieldDecl,
   KindDecl,
   OperationDecl,
+  OutsideRecordData,
   PluginDecl,
   QueryWindowResult,
+  RecordData,
   RowData,
   SlotDecl,
 } from "./types";
@@ -22,7 +25,8 @@ export function humanize(name: string): string {
 }
 
 /** Format an ISO timestamp or epoch milliseconds into a locale-aware clock time (12h or 24h per browser locale). */
-export function formatClock(at: string | number): string {
+export function formatClock(at: string | number | null | undefined): string {
+  if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
@@ -32,7 +36,8 @@ export function formatClock(at: string | number): string {
  * Format an ISO timestamp or epoch milliseconds into a compact relative label for sidebar/list rows
  * (`"now"`, `"5m"`, `"11h"`, `"Yesterday"`, `"3d"`, or a short locale date like `"23 Oct"`).
  */
-export function formatRelativeTime(at: string | number): string {
+export function formatRelativeTime(at: string | number | null | undefined): string {
+  if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
@@ -51,14 +56,16 @@ export function formatRelativeTime(at: string | number): string {
 }
 
 /** Calendar day key (`YYYY-MM-DD`) in the viewer's local timezone for grouping records. */
-export function dayKey(at: string | number): string {
+export function dayKey(at: string | number | null | undefined): string {
+  if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /** Human-readable day heading (`Today`, `Yesterday`, or full weekday and date). */
-export function dayLabel(at: string | number): string {
+export function dayLabel(at: string | number | null | undefined): string {
+  if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
@@ -92,17 +99,47 @@ export function isOperationAllowed(operationName: string, row: RowData): boolean
   return true;
 }
 
-/** Pick the primary display title of a row using the kind's `row:` list (first text field, fallback `title` or ID). */
-export function rowTitle(row: RowData, kind?: KindDecl): string {
-  const candidates = kind?.row?.length ? kind.row : ["title"];
-  for (const col of candidates) {
-    const decl = kind?.fields[col];
-    if (decl && decl.type !== "text" && decl.type !== "long text") continue;
-    const v = readRowValue(row, col);
-    if (typeof v === "string" && v.trim()) return v.trim();
+/**
+ * Resolve the primary heading field name for `kind` from its declared `row:` list
+ * (or first declared text field). Never falls back to hardcoded field names.
+ */
+export function rowHeadingField(kind?: KindDecl): string | null {
+  if (!kind) return null;
+  if (kind.row.length) {
+    for (const col of kind.row) {
+      const decl = kind.fields[col];
+      if (!decl || decl.type === "text" || decl.type === "long text") return col;
+    }
+    return kind.row[0] ?? null;
   }
-  const fallback = row.fields.title ?? row.fields.name;
-  if (typeof fallback === "string" && fallback.trim()) return fallback.trim();
+  for (const field of Object.values(kind.fields)) {
+    if (field.type === "text" || field.type === "long text") return field.name;
+  }
+  return Object.keys(kind.fields)[0] ?? null;
+}
+
+/** Pick the primary display heading of a row from `kind.row` or declared text fields, with a neutral fallback. */
+export function rowTitle(row: RowData, kind?: KindDecl): string {
+  if (kind?.row.length) {
+    for (const col of kind.row) {
+      const decl = kind.fields[col];
+      if (decl && decl.type !== "text" && decl.type !== "long text") continue;
+      const v = readRowValue(row, col);
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+    for (const col of kind.row) {
+      const decl = kind.fields[col];
+      const formatted = formatFieldValue(readRowValue(row, col), decl);
+      if (formatted) return formatted;
+    }
+  }
+  if (kind) {
+    for (const field of Object.values(kind.fields)) {
+      if (field.type !== "text" && field.type !== "long text") continue;
+      const v = readRowValue(row, field.name);
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+  }
   return "Untitled";
 }
 
@@ -117,6 +154,61 @@ export function rowBadge(row: RowData, kind?: KindDecl): { value: number; name: 
     }
   }
   return null;
+}
+
+/** Return a collision-free typed key for a group value (`false` vs `"false"`, `1` vs `"1"`, `null` vs `""`). */
+export function typedGroupKey(key: unknown): string {
+  if (key === null || key === undefined) return "null:";
+  if (typeof key === "boolean") return `bool:${key}`;
+  if (typeof key === "number") return `num:${key}`;
+  if (typeof key === "string") return `str:${key}`;
+  return `json:${JSON.stringify(key)}`;
+}
+
+/** Format a typed group key into a human-readable section heading. */
+export function groupKeyLabel(key: unknown): string {
+  if (key === null || key === undefined || key === "") return "Other";
+  if (typeof key === "boolean") return key ? "Yes" : "No";
+  if (typeof key === "number") return key.toLocaleString();
+  if (typeof key === "string") return humanize(key);
+  return formatFieldValue(key) || "Other";
+}
+
+/** Return true when `r` is an unverified outside-authored record. */
+export function isOutsideRecord(r: RecordData): r is OutsideRecordData {
+  return r.writer?.type === "outside" || r.body === null;
+}
+
+/** Return true only when `r` has a valid anchor and non-empty verified body text for quoting. */
+export function canQuoteRecord(r: RecordData, composerSupportsQuote: boolean): boolean {
+  if (!composerSupportsQuote) return false;
+  if (isOutsideRecord(r)) return false;
+  return Boolean(r.anchor && r.anchor.trim() && typeof r.body === "string" && r.body.trim().length > 0);
+}
+
+/** Deep value equality for comparing edited field values against their loaded snapshot. */
+export function valuesEqual(a: unknown, b: unknown): boolean {
+  const normA = a === undefined ? null : a;
+  const normB = b === undefined ? null : b;
+  if (normA === normB) return true;
+  if (Array.isArray(normA) && Array.isArray(normB)) {
+    return normA.length === normB.length && normA.every((v, i) => valuesEqual(v, normB[i]));
+  }
+  if (normA && normB && typeof normA === "object" && typeof normB === "object") {
+    const ka = Object.keys(normA as Record<string, unknown>);
+    const kb = Object.keys(normB as Record<string, unknown>);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) =>
+      valuesEqual((normA as Record<string, unknown>)[k], (normB as Record<string, unknown>)[k]),
+    );
+  }
+  return false;
+}
+
+/** Return whether updating any field in `fieldNames` requires supplying `base` (the loaded item version). */
+export function needsVersion(kind: KindDecl, fieldNames: string[]): boolean {
+  if (!kind.together?.length) return false;
+  return kind.together.some((grp) => grp.some((f) => fieldNames.includes(f)));
 }
 
 /** Derived UI action ready to be rendered in a menu or toolbar. */
@@ -164,30 +256,35 @@ export function itemMenuActions(row: RowData, kind: KindDecl): DerivedAction[] {
   return out;
 }
 
-/** One form field derived strictly from `OperationDecl.inputs` (excluding the `item` link target). */
+/** One form field derived strictly from `OperationDecl.inputs` or `KindDecl.fields`. */
 export interface DerivedFormField {
   name: string;
   label: string;
   type: string;
   required: boolean;
-  value: string;
+  choices?: string[];
+  itemType?: string;
+  value?: unknown;
 }
 
 /**
- * Derive user-facing form fields from a coded operation's `inputs` declaration.
+ * Derive user-facing form fields from a coded operation's `inputs` declaration,
+ * preserving `choices`, `itemType`, and current/default values.
  * Automatically omits the `item` target link (which is always supplied as `{ item: row.id }`).
  */
 export function operationFormFields(op: OperationDecl, row?: RowData): DerivedFormField[] {
   const out: DerivedFormField[] = [];
   for (const [name, decl] of Object.entries<FieldDecl>(op.inputs ?? {})) {
     if (name === "item") continue;
-    const raw = row?.fields[name];
+    const raw = row && name in row.fields ? row.fields[name] : decl.default;
     out.push({
       name,
       label: humanize(name),
       type: decl.type || "text",
       required: Boolean(decl.required),
-      value: typeof raw === "string" ? raw : "",
+      choices: decl.choices,
+      itemType: decl.itemType,
+      value: raw,
     });
   }
   return out;
@@ -349,7 +446,7 @@ export function itemPrimaryActions(row: RowData, kind: KindDecl): DerivedAction[
 export interface BoardLane {
   id: string;
   label: string;
-  value: string | boolean;
+  value: string | boolean | null;
 }
 
 /** Derive board lanes and their order strictly from `kind.fields[fieldName]`. */
@@ -368,23 +465,77 @@ export function boardLanes(kind: KindDecl, fieldName: string): BoardLane[] {
   return [];
 }
 
-/** Format declared collection totals from `QueryWindowResult` in declaration order. */
-export function formatCollectionTotals(collection: CollectionDecl, result: QueryWindowResult): { label: string; value: string }[] {
-  const out: { label: string; value: string }[] = [];
+/**
+ * Find a declared `set` operation on `kind` that transitions `field` to `targetValue`
+ * and is currently permitted on `row` without requiring interactive `ask` inputs.
+ */
+export function resolveBoardMoveOperation(
+  row: RowData,
+  kind: KindDecl,
+  field: string,
+  targetValue: string | boolean | null,
+): OperationDecl | null {
+  for (const op of Object.values(kind.operations)) {
+    if (op.form !== "set" || isStateSetOperation(op)) continue;
+    if (!isOperationAllowed(op.name, row)) continue;
+    const assigns =
+      op.assignments ??
+      (op.target ? [{ target: op.target, value: op.value, ask: op.value === "ask" }] : []);
+    if (!assigns.length || assigns.some((a) => a.ask)) continue;
+    const match = assigns.find((a) => a.target === field && !a.computed && valuesEqual(a.value, targetValue));
+    if (match) return op;
+  }
+  return null;
+}
+
+/** Return true if `field` can be modified directly via `change` on `kind`. */
+export function canDirectChangeField(kind: KindDecl, field: string): boolean {
+  const decl = kind.fields[field];
+  if (!decl || decl.computed) return false;
+  const changeOp = kind.operations.change;
+  if (changeOp) {
+    return changeOp.fields.length === 0 || changeOp.fields.includes(field);
+  }
+  return kind.editable === "outside";
+}
+
+/** Formatted collection total entry, carrying an optional evaluation diagnostic. */
+export interface FormattedTotal {
+  key: string;
+  label: string;
+  value: string;
+  error?: string;
+}
+
+/** Format declared collection totals and named-total diagnostics from `QueryWindowResult`. */
+export function formatCollectionTotals(collection: CollectionDecl, result: QueryWindowResult): FormattedTotal[] {
+  const out: FormattedTotal[] = [];
   const totalsArr = Array.isArray(result.totals) ? result.totals : [];
   if (collection.totals?.length && totalsArr.length) {
     collection.totals.forEach((t, i) => {
       const v = totalsArr[i];
       if (v === undefined || v === null) return;
       const label = t.field ? `${humanize(t.function)} ${humanize(t.field)}` : humanize(t.function);
-      out.push({ label, value: formatFieldValue(v) });
+      out.push({ key: `t:${i}:${t.function}:${t.field ?? ""}`, label, value: formatFieldValue(v) });
     });
   }
+  const seenNamed = new Set<string>();
+  const errors = result.namedTotalErrors ?? {};
   for (const name of collection.namedTotals ?? []) {
+    seenNamed.add(name);
+    const err = errors[name];
+    if (err) {
+      out.push({ key: name, label: humanize(name), value: "", error: err });
+      continue;
+    }
     const v = result.namedTotals?.[name];
     if (v !== undefined && v !== null) {
-      out.push({ label: humanize(name), value: formatFieldValue(v) });
+      out.push({ key: name, label: humanize(name), value: formatFieldValue(v) });
     }
+  }
+  for (const [name, err] of Object.entries(errors)) {
+    if (seenNamed.has(name) || !err) continue;
+    out.push({ key: name, label: humanize(name), value: "", error: err });
   }
   return out;
 }

@@ -13,7 +13,7 @@
    * and rise motion (`--dur-base`, `--ease-out`), independent column scroll, and horizontal
    * phone scroll. Used by both `apps/mockup` and `apps/web`.
    */
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import { tokenEase } from "@calternal/ui";
   import { ms } from "../motion";
 
@@ -33,6 +33,7 @@
 
   let drag = $state<{ item: T; fromCol: string; x: number; y: number; over: string | null } | null>(null);
   let pend: { item: T; fromCol: string; x: number; y: number; pid: number; t: number } | null = null;
+  let prevUserSelect: string | null = null;
   let quiet = $state(false);
   let cols: HTMLElement[] = [];
 
@@ -51,6 +52,7 @@
     clearTimeout(pend.t);
     drag = { item: pend.item, fromCol: pend.fromCol, x, y, over: null };
     addEventListener("touchmove", ns, { passive: false });
+    if (prevUserSelect === null) prevUserSelect = document.documentElement.style.userSelect;
     document.documentElement.style.userSelect = "none";
     navigator.vibrate?.(8);
   }
@@ -99,8 +101,13 @@
     if (pend) clearTimeout(pend.t);
     pend = null;
     drag = null;
-    document.documentElement.style.userSelect = "";
+    if (prevUserSelect !== null) {
+      document.documentElement.style.userSelect = prevUserSelect;
+      prevUserSelect = null;
+    }
   }
+
+  onDestroy(() => stop());
 
   const riseCard = (n: HTMLElement) => {
     n.animate(
