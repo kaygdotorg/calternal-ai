@@ -18,7 +18,7 @@ automatic certificate management are disabled. The proxy reads the certificate
 and key in `~/.config/calternal-preview-tls`. Restart the proxy after the
 coordinator renews the certificate.
 
-From a source checkout on the dev VM, deploy the HTTPS instance with:
+Run this command from a source checkout on the dev VM to deploy the HTTPS instance.
 
 ```sh
 scripts/dev-chat-preview.sh --https

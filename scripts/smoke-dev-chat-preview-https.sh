@@ -9,7 +9,10 @@ port=24320
 # Share the HTTPS deploy lock so the owner proxy cannot take over during smoke.
 mkdir -p "$preview_https_root"
 exec 9>"$preview_https_root/deploy.lock"
-flock 9
+if ! flock -n 9; then
+    printf 'The HTTPS preview is being deployed. Run the smoke when the TLS port is free.\n' >&2
+    exit 2
+fi
 for listener in "$port" "$preview_tls_port"; do
     if [[ -n $(ss -Hln "sport = :$listener") ]]; then
         printf 'HTTPS smoke requires free port %s.\n' "$listener" >&2
