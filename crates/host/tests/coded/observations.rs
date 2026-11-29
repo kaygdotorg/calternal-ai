@@ -241,7 +241,6 @@ async fn foreign_kind_viewer_state_is_absent_from_reads_queries_and_matching() {
 
 #[tokio::test]
 async fn revoked_installation_cannot_commit_the_next_worker_callback() {
-
     let f = Fixture::new().await;
     f.install(checkout().join("plugins-v2/calternal-chat"))
         .await

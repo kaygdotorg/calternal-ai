@@ -19,8 +19,7 @@ use crate::{
     },
     protocol::{ExitInfo, HarnessSandbox, Limits, ProviderLoginScope, SandboxSpec, Stream},
     sandbox::{
-        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError,
-        podman::PodmanBackend,
+        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError, podman::PodmanBackend,
     },
 };
 use calternal_types::{Actor, MAX_FRAME_BYTES, SpaceId};
@@ -293,7 +292,11 @@ impl RunService {
 
     /// Launch using a unique run ID already reserved in the caller's durable ledger.
     /// The caller must allocate a fresh ID for each launch and serialize admission.
-    pub async fn start_reserved(&self, run_id: Uuid, request: StartRun) -> Result<RunHandle, RunError> {
+    pub async fn start_reserved(
+        &self,
+        run_id: Uuid,
+        request: StartRun,
+    ) -> Result<RunHandle, RunError> {
         if request.targets.is_empty() || request.targets.len() > MAX_TARGETS {
             return Err(RunError::InvalidScope);
         }

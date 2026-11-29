@@ -398,21 +398,32 @@ impl Host {
             let _admission = host.admit_session_blocking(session.as_ref())?;
             check_start_target(storage, &pending)?;
             recovery::save_start(storage, &pending, &receipt, &stored)
-        }).await?;
-        let handle = service.start_reserved(id, StartRun {
-            program,
-            space,
-            scope: RunScope::Session,
-            targets: vec![item],
-            actor: actor.clone(),
-        }).await;
+        })
+        .await?;
+        let handle = service
+            .start_reserved(
+                id,
+                StartRun {
+                    program,
+                    space,
+                    scope: RunScope::Session,
+                    targets: vec![item],
+                    actor: actor.clone(),
+                },
+            )
+            .await;
         let handle = match handle {
             Ok(handle) => handle,
             Err(error) => {
-                recovery::finish(&self, &run, calternal_machine::protocol::ExitInfo {
-                    error: Some("The run could not start.".into()),
-                    ..Default::default()
-                }).await?;
+                recovery::finish(
+                    &self,
+                    &run,
+                    calternal_machine::protocol::ExitInfo {
+                        error: Some("The run could not start.".into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
                 return Err(run_error(error));
             }
         };
@@ -432,10 +443,15 @@ impl Host {
             {
                 eprintln!("calternal-host: provisional run {id} termination: {error}");
             }
-            recovery::finish(&self, &run, calternal_machine::protocol::ExitInfo {
-                error: Some("The run lost access before it could start.".into()),
-                ..Default::default()
-            }).await?;
+            recovery::finish(
+                &self,
+                &run,
+                calternal_machine::protocol::ExitInfo {
+                    error: Some("The run lost access before it could start.".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
             return Err(error);
         }
         let exit = handle.wait_exit();
@@ -552,7 +568,9 @@ impl Host {
 fn check_start_target(storage: &crate::space::Space, run: &Run) -> Result<()> {
     let kind = &storage.row(run.grant.item)?.head.kind;
     if *kind != run.target_kind {
-        return Err(Error::conflict("The run target changed kind during launch."));
+        return Err(Error::conflict(
+            "The run target changed kind during launch.",
+        ));
     }
     storage.permits(&run.actor, kind, false)
 }

@@ -108,13 +108,13 @@ impl Fixture {
     async fn browser_credential(&self) -> (calternal_types::InstallationId, String) {
         use calternal_auth::token::{hash, new_session_token};
         use calternal_types::InstallationId;
-    let installation = InstallationId::new();
-    let credential = new_session_token().unwrap();
-    // A disposable auth database supplies the normal session lookup path.
-    let db_path = self._root.path().join("auth/system/auth.db");
-    let account = self.owner.to_string();
-    let digest = hash(&credential);
-    tokio::task::spawn_blocking(move || {
+        let installation = InstallationId::new();
+        let credential = new_session_token().unwrap();
+        // A disposable auth database supplies the normal session lookup path.
+        let db_path = self._root.path().join("auth/system/auth.db");
+        let account = self.owner.to_string();
+        let digest = hash(&credential);
+        tokio::task::spawn_blocking(move || {
         let now = calternal_types::now_ms();
         let db = rusqlite::Connection::open(db_path).unwrap();
         db.execute(
@@ -422,7 +422,13 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
         )
     };
 
-    assert_eq!(send(None, Some("selected-harness"), None).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(
+        send(None, Some("selected-harness"), None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
 
     let receipt = send(Some("selected"), Some("selected-harness"), None)
         .await
