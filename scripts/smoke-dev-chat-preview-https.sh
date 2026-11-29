@@ -33,6 +33,7 @@ mkdir "$scratch/data"
 preview_caddyfile "$port" >"$scratch/Caddyfile"
 
 systemd-run --user --collect --unit="$unit-host" --property=UMask=0077 \
+    --setenv="PATH=$PATH" \
     --setenv="CALTERNAL_WORKER_BWRAP=$(command -v bwrap)" \
     --setenv="CALTERNAL_WORKER_NODE=$(command -v node)" \
     --setenv="CALTERNAL_WORKER_SDK=$checkout/packages/plugin-sdk" \
@@ -64,7 +65,7 @@ if grep -qi '^Strict-Transport-Security:' <<<"$headers"; then
     printf 'The preview sent HSTS.\n' >&2
     exit 1
 fi
-if [[ $(ss -Hln "sport = :$preview_tls_port" | awk '{ print $5 }') != "$preview_tls_ip:$preview_tls_port" ]]; then
+if [[ $(ss -Hln "sport = :$preview_tls_port" | awk '$1 == "tcp" { print $5 }') != "$preview_tls_ip:$preview_tls_port" ]]; then
     printf 'The TLS listener is not limited to the VPN address.\n' >&2
     exit 1
 fi
