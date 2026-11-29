@@ -101,14 +101,14 @@ fn preview_auth(origin: Option<&str>, port: u16) -> CliResult<AuthConfig> {
     let Some(origin) = origin else {
         return Ok(AuthConfig::new(&format!("http://localhost:{port}"))?);
     };
-    const HTTPS_ORIGIN: &str = "https://chat-preview.calternal.cloud";
     let config = AuthConfig::new(origin)?;
+    let canonical = config.origin_header();
     if config.origin.port() == Some(0)
         || config.origin.scheme() != "https"
-        || config.rp_id != "chat-preview.calternal.cloud"
-        || (origin != config.origin_header() && origin != format!("{HTTPS_ORIGIN}:443"))
+        || config.rp_id.contains('*')
+        || (origin != canonical && origin.strip_suffix(":443") != Some(&canonical))
     {
-        return Err("Use --origin https://chat-preview.calternal.cloud[:PORT].".into());
+        return Err("Use --origin with one exact HTTPS origin.".into());
     }
     Ok(config)
 }
@@ -124,29 +124,29 @@ mod tests {
         assert_eq!(local.rp_id, "localhost");
         for (input, expected) in [
             (
-                "https://chat-preview.calternal.cloud",
-                "https://chat-preview.calternal.cloud",
+                "https://preview.example.test",
+                "https://preview.example.test",
             ),
             (
-                "https://chat-preview.calternal.cloud:443",
-                "https://chat-preview.calternal.cloud",
+                "https://preview.example.test:443",
+                "https://preview.example.test",
             ),
             (
-                "https://chat-preview.calternal.cloud:8443",
-                "https://chat-preview.calternal.cloud:8443",
+                "https://preview.example.test:8443",
+                "https://preview.example.test:8443",
             ),
         ] {
             let config = preview_auth(Some(input), 24319).unwrap();
             assert_eq!(config.origin_header(), expected);
-            assert_eq!(config.rp_id, "chat-preview.calternal.cloud");
+            assert_eq!(config.rp_id, "preview.example.test");
         }
         for invalid in [
             "http://localhost:24319",
-            "https://other.calternal.cloud",
-            "https://chat-preview.calternal.cloud:0",
-            "https://chat-preview.calternal.cloud/",
-            "https://chat-preview.calternal.cloud?x",
-            "https://*.calternal.cloud",
+            "https://user@preview.example.test",
+            "https://preview.example.test:0",
+            "https://preview.example.test/",
+            "https://preview.example.test?x",
+            "https://*.example.test",
         ] {
             assert!(preview_auth(Some(invalid), 24319).is_err(), "{invalid}");
         }
