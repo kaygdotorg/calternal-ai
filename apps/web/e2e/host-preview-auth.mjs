@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright";
+import { approveHarness } from "./host-run-log.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -120,6 +121,7 @@ async function fixture(directory, origin, code, browserName) {
     assert.equal((await status()).session.account, session.account);
     assert.equal((await post(page, "/v1/auth/logout", {})).status, 204);
     assert.equal((await ceremony(page, signer, "login", {})).account, session.account);
+    await approveHarness(page, session.space);
     const route = `/v1/spaces/${session.space}/call`;
     const catalog = await post(page, route, { call: "s.declarations", input: {} });
     assert.deepEqual(catalog.data.result.plugins.map((plugin) => plugin.id).sort(),

@@ -29,43 +29,54 @@ async function smoke() {
   const bundles = ["calternal-chat", "calternal-chat-claude-code"]
     .map((plugin) => path.join(root, "plugins-v2", plugin));
   const refused = new Set();
-  const traffic = Object.create(null);
   let host, exited, browser, result;
   let phase = "start disposable host";
-  try {
-    host = spawn(bin, ["dev-serve", directory, path.join(root, "apps/web/dist"), ...bundles], {
+
+  async function start(bound) {
+    const args = bound
+      ? ["preview-serve", directory, path.join(root, "apps/web/dist"), ...bundles, bound.port]
+      : ["dev-serve", directory, path.join(root, "apps/web/dist"), ...bundles];
+    host = spawn(bin, args, {
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
         XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-        CALTERNAL_REAL_RUN_IMAGE: image,
-        CALTERNAL_RUN_SIGN_IN_DIR: signIn,
         CALTERNAL_WORKER_BWRAP: bwrap,
         CALTERNAL_WORKER_NODE: process.execPath,
         CALTERNAL_WORKER_SDK: path.join(root, "packages/plugin-sdk"),
+        ...(bound && {
+          CALTERNAL_REAL_RUN_IMAGE: image,
+          CALTERNAL_RUN_SIGN_IN_ACCOUNT: bound.account,
+          CALTERNAL_RUN_SIGN_IN_SPACE: bound.space,
+          CALTERNAL_RUN_SIGN_IN_PROGRAM: "calternal-chat-claude-code.calternal-provider-claude-code",
+          CALTERNAL_RUN_SIGN_IN_FILE: path.join(signIn, ".credentials.json"),
+        }),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
     exited = once(host, "close");
-    const origin = await new Promise((resolve, reject) => {
-      const deadline = setTimeout(reject, 15_000);
+    return new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("host ready deadline")), 15_000);
       const finish = (value) => { clearTimeout(deadline); resolve(value); };
       createInterface({ input: host.stdout }).on("line", (line) => {
-        const ready = /^Chat host (http:\/\/localhost:\d+)\/host$/.exec(line);
+        const ready = /^Development host (http:\/\/localhost:\d+)\/host$/.exec(line);
         if (ready) finish(ready[1]);
       });
       createInterface({ input: host.stderr }).on("line", (line) => {
         const denied = /^harness egress refused (?:undeclared host|unsafe DNS answer for) ([a-z0-9.-]+)$/.exec(line);
         if (denied) refused.add(denied[1]);
-        const bytes = /^harness egress bytes ([a-z0-9.-]+) (to_upstream|to_run) (\d+)$/.exec(line);
-        if (bytes) {
-          const [, name, direction, count] = bytes;
-          traffic[name] ??= { to_upstream: 0, to_run: 0 };
-          traffic[name][direction] += Number(count);
-        }
       });
-      exited.then(() => { clearTimeout(deadline); reject(); }, reject);
+      exited.then(() => { clearTimeout(deadline); reject(new Error("host exited")); }, reject);
     });
+  }
+
+  async function stop() {
+    if (host && host.exitCode === null && host.signalCode === null) host.kill("SIGTERM");
+    await exited?.catch(() => {});
+  }
+
+  try {
+    const origin = await start();
     phase = "enroll virtual passkey";
     browser = await chromium.launch();
     const context = await browser.newContext();
@@ -78,7 +89,7 @@ async function smoke() {
     });
     await page.goto(`${origin}/v1/auth/status`);
     const code = await readFile(path.join(directory, "first-owner-code"), "utf8");
-    const space = await page.evaluate(async (token) => {
+    const session = await page.evaluate(async (token) => {
       async function post(route, input) {
         const response = await fetch(route, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
@@ -90,16 +101,19 @@ async function smoke() {
       const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(start.options.publicKey);
       const credential = await navigator.credentials.create({ publicKey });
       await post("/v1/auth/setup/finish", { ceremony: start.ceremony, credential: credential.toJSON() });
-      return (await (await fetch("/v1/auth/status")).json()).session.space;
+      return (await (await fetch("/v1/auth/status")).json()).session;
     }, code);
-    phase = "send one prompt and await the reply";
-    result = await page.evaluate(singleTurn, { space, prompt, slot });
+    phase = "start host with scoped sign-in";
+    await stop();
+    assert.equal(await start({ ...session, port: new URL(origin).port }), origin);
+    await page.goto(`${origin}/v1/auth/status`);
+    phase = "review plugin and send one prompt";
+    result = await page.evaluate(singleTurn, { space: session.space, prompt, slot });
   } catch {
     result = { passed: false, phase };
   } finally {
     await browser?.close();
-    if (host && host.exitCode === null && host.signalCode === null) host.kill("SIGTERM");
-    await exited?.catch(() => {});
+    await stop();
     await rm(directory, { recursive: true, force: true });
   }
 
@@ -107,7 +121,7 @@ async function smoke() {
     result.stderr = safeStderr(Buffer.concat(result.stderr.map((chunk) => Buffer.from(chunk, "base64")))
       .toString("utf8"));
   }
-  console.log(JSON.stringify({ ...result, refused: [...refused].sort(), traffic }));
+  console.log(JSON.stringify({ ...result, refused: [...refused].sort() }));
   assert.ok(result.passed, "No run-stamped reply and streamed chunk within 120 seconds");
 }
 
@@ -135,6 +149,13 @@ async function singleTurn({ space, prompt, slot }) {
     if (!response.ok) throw new Error(name);
     return (await response.json()).result;
   }
+  const review = await call("s.plugins.inspect", { plugin: slot.filler });
+  if (review.requested.programs.length !== 1
+      || review.requested.destinations.join() !== "api.anthropic.com"
+      || !review.requested.runnerImage) {
+    return { ...diagnostics, failure: "unexpected approval scope" };
+  }
+  await call("s.plugins.apply", { plugin: slot.filler, approval: review.approval });
   const catalog = await call("s.declarations", {});
   if (!["calternal-chat", slot.filler].every((id) => catalog.plugins.some((plugin) => plugin.id === id))) {
     return { ...diagnostics, failure: "plugin installation" };
@@ -163,6 +184,7 @@ async function singleTurn({ space, prompt, slot }) {
     socket.onmessage = ({ data }) => {
       const frame = JSON.parse(data);
       if (frame.type !== "run_log") return;
+      if (frame.terminal) diagnostics.terminal = frame.terminal;
       for (const chunk of frame.chunks) {
         if (chunk.event === "exit") diagnostics.exit = { code: chunk.code, signal: chunk.signal };
         if (chunk.event !== "data") continue;
@@ -200,7 +222,7 @@ async function singleTurn({ space, prompt, slot }) {
         diagnostics.pong = reply.body.trim() === "pong";
       }
       if (diagnostics.replyMs !== null && diagnostics.firstChunkMs !== null) {
-        diagnostics.passed = true;
+        diagnostics.passed = diagnostics.pong;
         break;
       }
       if (diagnostics.exit || (diagnostics.outcome && diagnostics.outcome !== "done")) break;
@@ -214,6 +236,8 @@ async function singleTurn({ space, prompt, slot }) {
       await call("s.run.stop", { id: run.id }, {}, AbortSignal.timeout(3000)).catch(() => {});
       for (let attempt = 0; !diagnostics.exit && attempt < 20; attempt++) await wait(50);
     }
+    diagnostics.passed &&= diagnostics.terminal?.replies?.stored === 1
+      && diagnostics.terminal?.replies?.failed === 0;
     socket?.close();
   }
   return diagnostics;

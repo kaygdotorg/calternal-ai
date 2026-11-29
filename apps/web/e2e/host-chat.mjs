@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { enterSetupCode, previewReady, previewUnit, service, startPreview } from "./host-preview-service.mjs";
+import { approveHarness, slot } from "./host-run-log.mjs";
 import { verifyReadingListAndTasks } from "./host-apps.mjs";
 
 const WEB = fileURLToPath(new URL("../", import.meta.url));
@@ -125,7 +126,7 @@ async function fixture(directory, origin, setupCode) {
     CALTERNAL_WORKER_NODE: process.env.CALTERNAL_WORKER_NODE ?? process.execPath,
     CALTERNAL_WORKER_SDK: process.env.CALTERNAL_WORKER_SDK ?? path.join(ROOT, "packages/plugin-sdk"),
   };
-  const startHost = () => (previewUnit ? null : spawn(bin, ["serve", directory, origin, address], { env, stdio: ["ignore", "ignore", "inherit"] }));
+  const startHost = () => (previewUnit ? null : spawn(bin, ["serve", directory, origin, address, path.join(ROOT, "plugins-v2", slot.filler)], { env, stdio: ["ignore", "ignore", "inherit"] }));
   let host = startHost();
   const stop = () => host?.kill("SIGTERM");
   process.once("exit", stop);
@@ -217,7 +218,7 @@ async function fixture(directory, origin, setupCode) {
 
     // Install real Chat + Claude Code harness + Reading List + Tasks on the real host
     if (!previewUnit) {
-      for (const plugin of ["calternal-chat", "calternal-chat-claude-code", "calternal-reading-list", "calternal-tasks"]) {
+      for (const plugin of ["calternal-chat", "calternal-reading-list", "calternal-tasks"]) {
         await run(
           bin,
           ["install", directory, origin, session.account, session.space, path.join(ROOT, "plugins-v2", plugin), "--official"],
@@ -225,6 +226,8 @@ async function fixture(directory, origin, setupCode) {
         );
       }
     }
+
+    await approveHarness(a.page, session.space);
 
     // Confirm recovery codes and enter workspace
     await a.page.check('input[type="checkbox"]');

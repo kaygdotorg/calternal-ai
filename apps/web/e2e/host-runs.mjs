@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { runKey, runText, slot, verifyRunLog } from "./host-run-log.mjs";
+import { approveHarness, runKey, runText, slot, verifyRunLog } from "./host-run-log.mjs";
 
 import { enterSetupCode, previewReady, previewUnit, service, startPreview } from "./host-preview-service.mjs";
 
@@ -152,7 +152,7 @@ async function fixture(directory, origin, code) {
     CALTERNAL_WORKER_NODE: process.execPath,
     CALTERNAL_WORKER_SDK: path.join(root, "packages/plugin-sdk"),
   };
-  const start = () => spawn(bin, ["serve", directory, origin, address], { env, stdio: ["ignore", "ignore", "inherit"] });
+  const start = () => spawn(bin, ["serve", directory, origin, address, path.join(root, "plugins-v2", slot.filler)], { env, stdio: ["ignore", "ignore", "inherit"] });
   let host = previewUnit ? null : start();
   async function stop() {
     if (!host || host.exitCode !== null || host.signalCode !== null) return;
@@ -225,10 +225,11 @@ async function fixture(directory, origin, code) {
       return session;
     }, code);
 
-    if (!previewUnit) for (const plugin of ["calternal-chat", "calternal-chat-claude-code"]) {
+    if (!previewUnit) {
       await run(bin, ["install", directory, origin, session.account, session.space,
-        path.join(root, "plugins-v2", plugin), "--official"], env);
+        path.join(root, "plugins-v2", "calternal-chat"), "--official"], env);
     }
+    await approveHarness(page, session.space);
     if (previewUnit) await sendPreviewEcho(page);
 
     const item = await page.evaluate(async () => {
