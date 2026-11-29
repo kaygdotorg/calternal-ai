@@ -41,6 +41,7 @@
 
   const textValues = $state<Record<string, string>>({});
   const boolValues = $state<Record<string, boolean>>({});
+  const boolTouched = $state<Record<string, boolean>>({});
   let busy = $state(false);
   let error = $state("");
 
@@ -119,8 +120,13 @@
     for (const f of fields) {
       const label = f.label || humanize(f.name);
       if (f.type === "yes/no") {
+        const wasUnset = f.value === undefined || f.value === null;
+        if (wasUnset && !boolTouched[f.name] && !f.required) {
+          if (!omitEmptyOptional) out[f.name] = null;
+          continue;
+        }
         const b = Boolean(boolValues[f.name]);
-        if (!omitEmptyOptional || f.required || b) out[f.name] = b;
+        if (!omitEmptyOptional || f.required || b || boolTouched[f.name]) out[f.name] = b;
         continue;
       }
       const raw = (textValues[f.name] ?? "").trim();
@@ -196,7 +202,12 @@
     {#each fields as f (f.name)}
       {#if f.type === "yes/no"}
         <label class="chk-row">
-          <input type="checkbox" name={f.name} bind:checked={boolValues[f.name]} />
+          <input
+            type="checkbox"
+            name={f.name}
+            bind:checked={boolValues[f.name]}
+            onchange={() => (boolTouched[f.name] = true)}
+          />
           <span>{f.label || humanize(f.name)}</span>
         </label>
       {:else}
