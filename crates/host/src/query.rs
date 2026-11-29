@@ -65,7 +65,7 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
             Cow::Owned(ad_hoc(input.filter.as_deref(), &input.sort)?),
         ),
         (None, Some(id)) if input.filter.is_none() && input.sort.is_empty() => {
-            let collection = space.collection(id)?;
+            let (owner, collection) = space.collection_with_owner(id)?;
             if collection.share_source == format::ShareSource::Shared {
                 return Err(Error::forbidden(
                     "Shared collections are outside this host slice.",
@@ -74,7 +74,6 @@ pub(crate) fn query(space: &Space, actor: &Actor, input: Query) -> Result<Value>
             let [format::Source::Kind(from)] = collection.sources.as_slice() else {
                 return Err(Error::invalid_input("A collection must select one kind."));
             };
-            let owner = id.split_once('.').expect("qualified collection").0;
             let from = if from.contains('.') {
                 from.clone()
             } else {

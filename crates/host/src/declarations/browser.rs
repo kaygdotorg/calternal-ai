@@ -139,7 +139,10 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                 .collect(),
         );
     }
-    json!({"space":space.id,"plugins":plugins.into_values().collect::<Vec<_>>()})
+    json!({
+        "space":space.id,"plugins":plugins.into_values().collect::<Vec<_>>(),
+        "catalogue":super::catalogue::project(space, actor)
+    })
 }
 
 fn sidebar_entry(
@@ -148,6 +151,9 @@ fn sidebar_entry(
     plugin: &str,
     entry: &format::SidebarEntry,
 ) -> Option<Value> {
+    if entry.dynamic.is_some() {
+        return None;
+    }
     let Some((collection, owner)) = &entry.collection_ref else {
         let title = entry.title.as_ref()?;
         return Some(json!({"type":"section","title":title}));
@@ -207,20 +213,7 @@ fn kind_json(plugin: &str, qualified: &str, kind: &format::Kind) -> Value {
             PageEntry::Field(name) => json!({"kind":"field","name":name}),
         })
         .collect::<Vec<_>>();
-    let row = kind
-        .row
-        .iter()
-        .map(|entry| {
-            let role = match entry.role {
-                format::RowRole::Title => "title",
-                format::RowRole::Subtitle => "subtitle",
-                format::RowRole::Leading => "leading",
-                format::RowRole::Time => "time",
-                format::RowRole::Badge | format::RowRole::Extra => return entry.field.clone(),
-            };
-            format!("{role} {}", entry.field)
-        })
-        .collect::<Vec<_>>();
+    let row: Vec<_> = kind.row.iter().map(|entry| &entry.field).collect();
     let operations = kind
         .operations
         .values()

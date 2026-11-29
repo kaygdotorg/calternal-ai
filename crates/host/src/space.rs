@@ -342,9 +342,18 @@ impl Space {
     }
 
     pub(crate) fn collection(&self, qualified: &str) -> Result<&Collection> {
+        self.collection_with_owner(qualified)
+            .map(|(_, collection)| collection)
+    }
+
+    pub(crate) fn collection_with_owner<'a, 'b>(
+        &'a self,
+        qualified: &'b str,
+    ) -> Result<(&'b str, &'a Collection)> {
         qualified
-            .split_once('.')
-            .and_then(|(plugin, id)| self.plugins.get(plugin)?.collections.get(id))
+            .split_once(":collections/")
+            .or_else(|| qualified.split_once('.'))
+            .and_then(|(plugin, id)| Some((plugin, self.plugins.get(plugin)?.collections.get(id)?)))
             .ok_or_else(|| Error::not_found("Collection was not found."))
     }
 

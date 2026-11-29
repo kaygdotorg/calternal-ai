@@ -90,6 +90,41 @@ impl Fixture {
 }
 
 #[test]
+fn typed_catalogue_preserves_view_order_and_qualified_targets() {
+    let f = Fixture::new();
+    let reply = f.call("s.declarations", Value::Null, None).unwrap();
+    let plugins = reply["catalogue"]["plugins"].as_array().unwrap();
+    let plugin = plugins
+        .iter()
+        .find(|node| node["id"] == "calternal-reading-list")
+        .unwrap();
+    let kind = &plugin["kinds"][0];
+    assert_eq!(kind["id"], "calternal-reading-list.reading");
+    assert_eq!(kind["fields"][0]["id"], "title");
+    assert_eq!(kind["fields"][1]["id"], "url");
+    let collection = plugin["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "calternal-reading-list:collections/all")
+        .unwrap();
+    assert_eq!(collection["views"][0]["type"], "list");
+    assert_eq!(
+        collection["views"][0]["columns"][0]["source"]["id"],
+        "title"
+    );
+    assert_eq!(collection["views"][1]["type"], "board");
+    assert_eq!(collection["views"][1]["lanes"][0]["key"], false);
+    assert_eq!(collection["views"][1]["lanes"][1]["key"], true);
+    assert_eq!(collection["views"][1]["lanes"][2]["key"], Value::Null);
+    assert_eq!(collection["views"][1]["lanes"][2]["label"], "Empty");
+    let query = f
+        .call("s.query", json!({"collection":collection["id"]}), None)
+        .unwrap();
+    assert_eq!(query["rows"], json!([]));
+}
+
+#[test]
 fn reading_list_projects_and_checks_operations_and_search() {
     let f = Fixture::new();
     let catalog = f.call("s.declarations", Value::Null, None).unwrap();
