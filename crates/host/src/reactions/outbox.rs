@@ -116,8 +116,13 @@ pub(super) fn complete(db: &mut Connection, key: &str, error: Option<ErrorCode>)
             ).map_err(internal)?;
             if attempts == ATTEMPTS {
                 fail(&tx, key, attempts, &format!("{error:?}"))?;
-                tx.commit().map_err(internal)?;
+            } else {
+                tx.execute(
+                    "UPDATE change_deliveries SET due=?2 WHERE event=?1",
+                    params![key, calternal_types::now_ms() + (500i64 << (attempts - 1))],
+                ).map_err(internal)?;
             }
+            tx.commit().map_err(internal)?;
         }
     }
     Ok(())
@@ -136,4 +141,50 @@ fn fail(tx: &Connection, key: &str, attempts: i64, reason: &str) -> Result<()> {
     ).map_err(internal)?;
     tx.execute("DELETE FROM change_deliveries WHERE event=?1", [key]).map_err(internal)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reactions::Authority;
+    use calternal_types::Actor;
+    use uuid::Uuid;
+
+    #[test]
+    fn failures_back_off_and_release_capacity_after_six_attempts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        let actor = Actor::account(AccountId::new());
+        let event = Observation {
+            authority: Authority {
+                actor: actor.clone(),
+                ancestry: Vec::new(),
+                request: None,
+                installation: None,
+                run: None,
+            },
+            plugin: "observer".into(),
+            selector: "test.kind".into(),
+            item: Uuid::now_v7(),
+            key: "test-event".into(),
+            before: None,
+            after: serde_json::Value::Null,
+        };
+        Batch { events: vec![(event.key.clone(), serde_json::to_string(&event).unwrap())] }
+            .store(&db, actor.account, 0).unwrap();
+        for attempt in 1..=ATTEMPTS {
+            let claimed = begin(&mut db).unwrap().unwrap();
+            assert_eq!(claimed.key, event.key);
+            complete(&mut db, &event.key, Some(ErrorCode::InvalidInput)).unwrap();
+            assert!(begin(&mut db).unwrap().is_none());
+            if attempt < ATTEMPTS {
+                assert_eq!(db.execute("UPDATE change_deliveries SET due=0", []).unwrap(), 1);
+            }
+        }
+        assert_eq!(db.query_row("SELECT attempts, reason FROM change_delivery_failures", [], |row|
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).unwrap(),
+            (ATTEMPTS, "InvalidInput".into()));
+        assert_eq!(db.query_row("SELECT count(*) FROM change_deliveries", [], |row|
+            row.get::<_, i64>(0)).unwrap(), 0);
+    }
 }

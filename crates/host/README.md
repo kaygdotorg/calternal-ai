@@ -112,3 +112,30 @@ install a bundle leaves the committed sign-in result and first enrollment's
 recovery codes available. An authenticated status check or later sign-in
 retries missing bundles. The fake image is the default. Real sign-in requires
 explicit account, space, program, image ID and credential-file settings.
+
+### Change and run recovery
+
+A write reserves its complete change-delivery batch before publication.
+The batch can contain up to 128 deliveries and use up to 8 MiB. Each space
+can hold up to 32 queued batches. A refused write leaves no queue entries.
+The host retries due work during startup and maintenance. Each delivery gets
+up to six attempts with exponential back-off. The space ledger keeps the
+latest 128 failure records with the event key, attempt count and reason.
+
+A handler can run twice after a host stops. Give each write, state setter
+and nested operation in a change handler or its nested calls a stable
+`effectKey`. Keep the same name and input when retrying the same effect.
+The host checks current account, installation, plugin and run authority.
+Work whose authority has ended can reach the failure record.
+
+The run engine removes containers from its previous host instance on
+startup. The host records the stopped outcome and appends one notice to
+the target chat in the same durable append. The outcome remains available
+if the chat was removed, changed outside the host or has reached its limit.
+The ledger retains at most 4,096 run outcomes. A start expires old outcomes
+using the configured receipt retention.
+
+A browser composer send includes an `idempotency_key`. The client keeps
+that key, the operation, the input and the slot selection until it has
+a definite response. A retry after a lost response sends the same values.
+A new Send gesture creates a new key.

@@ -20,7 +20,7 @@ CREATE INDEX IF NOT EXISTS run_lifecycle_age ON run_lifecycle(at);
 ";
 
 const MESSAGE: &str = "The host restarted and stopped this agent run.";
-const LIMIT: usize = 32;
+const LIMIT: i64 = 32;
 
 pub(super) fn save_start(
     storage: &mut Space,

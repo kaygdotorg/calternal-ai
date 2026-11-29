@@ -248,12 +248,12 @@ async fn change_replay_uses_host_owned_write_ordinals() {
     assert_eq!(
         *keys.lock().unwrap(),
         [
-            Some("committed-change:write:0".into()),
+            Some("committed-change:write:named:one".into()),
             None,
-            Some("committed-change:write:1".into()),
-            Some("committed-change:write:0".into()),
+            Some("committed-change:write:named:two".into()),
+            Some("committed-change:write:named:one".into()),
             None,
-            Some("committed-change:write:1".into()),
+            Some("committed-change:write:named:two".into()),
         ]
     );
 }

@@ -3,7 +3,7 @@ mod decoder;
 
 use self::decoder::{Action, Decoder};
 use super::{Run, RunScopeGrant};
-use crate::{Call, Host, worker_calls::Chain};
+use crate::{Call, Host, internal, worker_calls::Chain};
 use calternal_machine::{
     protocol::{ExitInfo, Stream},
     run_service::{RunEvent, RunEventKind, RunHandle},

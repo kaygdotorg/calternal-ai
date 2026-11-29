@@ -2,7 +2,7 @@
 
 use crate::{Host, internal, space::Space};
 use calternal_fsio::{DataLock, beneath::Folder};
-use calternal_types::{Error, Result, SpaceId};
+use calternal_types::{AccountId, Error, Result, SpaceId};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs::{self, ReadDir},
@@ -40,14 +40,16 @@ impl Host {
         let host = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut cursor = None;
+            let mut next_dormant = Instant::now();
             loop {
                 let Some(host) = host.upgrade() else {
                     return;
                 };
+                let scan_dormant = cursor.is_some() || Instant::now() >= next_dormant;
                 let scanner = host.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     let mut due = Vec::new();
-                    if let Err(error) = scanner.sweep(&mut cursor, &mut due) {
+                    if let Err(error) = scanner.sweep(&mut cursor, &mut due, scan_dormant) {
                         internal(error);
                     }
                     (cursor, due)
@@ -55,17 +57,19 @@ impl Host {
                 .await;
                 let Ok((next, due)) = result else { return };
                 cursor = next;
+                if scan_dormant && cursor.is_none() {
+                    next_dormant = Instant::now() + INTERVAL;
+                }
                 for (space, account) in due {
-                    if let Err(error) = host.drain_observations(space, account).await {
-                        internal(error);
-                    }
+                    let host = host.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = host.drain_observations(space, account).await {
+                            internal(error);
+                        }
+                    });
                 }
                 drop(host);
-                tokio::time::sleep(if cursor.is_some() {
-                    Duration::from_millis(250)
-                } else {
-                    INTERVAL
-                }).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
     }
@@ -91,7 +95,7 @@ impl Host {
         Ok(slot)
     }
 
-    fn sweep(&self, cursor: &mut Option<ReadDir>, due: &mut Vec<(SpaceId, calternal_types::AccountId)>) -> Result<()> {
+    fn sweep(&self, cursor: &mut Option<ReadDir>, due: &mut Vec<(SpaceId, AccountId)>, scan_dormant: bool) -> Result<()> {
         let active: Vec<_> = self
             .spaces
             .lock()
@@ -103,6 +107,9 @@ impl Host {
             if let Some(account) = self.sweep_open(id, slot)? {
                 due.push((id, account));
             }
+        }
+        if !scan_dormant {
+            return Ok(());
         }
         if cursor.is_none() {
             let state = self.root.join("state");
@@ -143,7 +150,7 @@ impl Host {
         Ok(())
     }
 
-    fn sweep_open(&self, id: SpaceId, slot: Slot) -> Result<Option<calternal_types::AccountId>> {
+    fn sweep_open(&self, id: SpaceId, slot: Slot) -> Result<Option<AccountId>> {
         let Ok(mut entry) = slot.resident.try_lock() else {
             return Ok(None);
         };
@@ -186,7 +193,7 @@ impl Host {
         Ok(())
     }
 
-    fn sweep_dormant(&self, id: SpaceId) -> Result<Option<calternal_types::AccountId>> {
+    fn sweep_dormant(&self, id: SpaceId) -> Result<Option<AccountId>> {
         let slot = self.space_slot(id)?;
         let Ok(entry) = slot.resident.try_lock() else {
             return Ok(None);
@@ -201,7 +208,7 @@ impl Host {
         result
     }
 
-    fn expire_dormant(&self, id: SpaceId) -> Result<Option<calternal_types::AccountId>> {
+    fn expire_dormant(&self, id: SpaceId) -> Result<Option<AccountId>> {
         let name = id.to_string();
         let state = self.root.join("state");
         let private = state.join(&name);
@@ -339,10 +346,10 @@ mod tests {
                 .expect("the new UTC day refreshes subscribers");
             assert!(Arc::ptr_eq(&slot, &host.space_slot(space).unwrap()));
             drop(slot);
-            host.sweep(&mut None, &mut Vec::new()).unwrap();
+            host.sweep(&mut None, &mut Vec::new(), true).unwrap();
             assert!(host.spaces.lock().unwrap().contains_key(&space));
             drop(observer);
-            host.sweep(&mut None, &mut Vec::new()).unwrap();
+            host.sweep(&mut None, &mut Vec::new(), true).unwrap();
             assert!(!host.spaces.lock().unwrap().contains_key(&space));
             let db = Connection::open(
                 host.root
