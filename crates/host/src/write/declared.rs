@@ -89,6 +89,15 @@ pub(super) fn perform(
     // The planner checked the typed overlay and its save conditions. Parse
     // the rendered prefix only to enforce the file grammar and its bounds.
     format::parse_item(&prefix).map_err(declarations::invalid)?;
+    let owner = kind.id.split_once('.').expect("qualified kind").0;
+    space.check_refusals(
+        owner,
+        kind.compiled,
+        name,
+        Some(&item.row.fields),
+        input,
+        None,
+    )?;
     for (key, value) in patch {
         if value == format::Value::Empty {
             item.row.fields.remove(&key);
@@ -139,9 +148,23 @@ pub(super) fn update(
     check_base(kind, item, base, |key| fields.contains_key(key))?;
     let original =
         std::str::from_utf8(&item.bytes[..item.row.head.prefix as usize]).map_err(internal)?;
+    let owner = kind.id.split_once('.').expect("qualified kind").0;
+    let previous = space
+        .has_refusals(kind.compiled, owner, "change")
+        .then(|| item.row.fields.clone());
     declarations::apply_fields(&kind.fields, &mut item.row.fields, fields.clone(), false)?;
     let changed = body.map(records::escape_body);
     let prefix = declarations::write_item(original, &fields, changed.as_deref(), kind)?;
+    if let Some(previous) = previous {
+        space.check_refusals(
+            owner,
+            kind.compiled,
+            "change",
+            Some(&previous),
+            &fields,
+            body,
+        )?;
+    }
     replace_prefix(space, item, prefix.into_bytes());
     Ok(())
 }
