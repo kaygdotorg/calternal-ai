@@ -104,11 +104,10 @@ pub fn evaluate_refusals<'a>(
     if call.own_removal || call.kind.hidden || protected(call.operation) {
         return Ok(None);
     }
-    let target = format!("{}.{}.{}", call.owner, call.kind.id, call.operation);
     let mut matched = enabled
         .iter()
         .copied()
-        .filter(|(_, refusal)| refusal.resolved == target)
+        .filter(|(_, refusal)| refusal.matches(call.owner, &call.kind.id, call.operation))
         .collect::<Vec<_>>();
     matched.sort_by_key(|(manifest, refusal)| {
         (manifest.id.as_str(), refusal.site.line, refusal.site.column)

@@ -5,6 +5,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod choice;
+use choice::choices;
+
 /// A stored or computed field declaration, compiled once at install.
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -28,6 +31,8 @@ pub struct Field {
     pub from_metadata: bool,
     /// A sidecar supplies the field. An empty name uses the declared field name.
     pub sidecar: Option<String>,
+    /// Readable target field used to prefill a coded input.
+    pub prefill: Option<String>,
     /// Whether this setting has a per-person value.
     pub per_person: bool,
     pub(crate) badge: Option<Site>,
@@ -36,6 +41,31 @@ pub struct Field {
 }
 
 impl Field {
+    /// Return the stored schema or a proven computed schema without evaluating a row.
+    pub fn result_type(&self, fields: &BTreeMap<String, Field>) -> Option<FieldType> {
+        fn resolve(
+            field: &Field,
+            fields: &BTreeMap<String, Field>,
+            depth: usize,
+        ) -> Option<FieldType> {
+            if let Some(kind) = &field.field_type {
+                return Some(kind.clone());
+            }
+            if field.is_badge() {
+                return Some(FieldType::Number(Vec::new()));
+            }
+            if field.mark {
+                return Some(FieldType::Bool);
+            }
+            let depth = depth.checked_sub(1)?;
+            field
+                .expression
+                .as_ref()?
+                .result_type(|name| resolve(fields.get(name)?, fields, depth))
+        }
+        resolve(self, fields, 8)
+    }
+
     /// Whether a numeric field is marked for badge presentation in rows.
     pub fn is_badge(&self) -> bool {
         self.badge.is_some()
@@ -46,6 +76,15 @@ impl Field {
     pub fn is_per_viewer(&self) -> bool {
         self.viewer_dependent
     }
+}
+
+/// A stored choice code and its display label.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Choice {
+    /// Exact value accepted by the field.
+    pub value: String,
+    /// Display text, defaulting to the code.
+    pub label: String,
 }
 
 /// The type checked when a value enters a stored field.
@@ -70,7 +109,7 @@ pub enum FieldType {
     /// A duration in calendar months and elapsed seconds.
     Duration,
     /// One text value in declaration order.
-    Choice(Vec<String>),
+    Choice(Vec<Choice>),
     /// An absolute HTTP, HTTPS or mailto address.
     Url,
     /// An item reference, optionally to a record in that kind.
@@ -93,6 +132,13 @@ pub enum FieldType {
     Records(BTreeMap<String, FieldType>),
     /// A record anchor in host ledger order.
     Anchor,
+}
+
+/// Iterate a declaration field map in source order.
+pub fn ordered(fields: &BTreeMap<String, Field>) -> impl Iterator<Item = (&String, &Field)> {
+    let mut fields: Vec<_> = fields.iter().collect();
+    fields.sort_by_key(|(_, field)| (field.site.line, field.site.column));
+    fields.into_iter()
 }
 
 pub(crate) fn declaration(value: &str, site: Site, line: &Line) -> Result<Field, Diagnostic> {
@@ -153,6 +199,7 @@ fn declaration_parts(
         previous_names: Vec::new(),
         from_metadata: false,
         sidecar: None,
+        prefill: None,
         per_person: false,
         viewer_dependent: false,
         site,
@@ -190,6 +237,11 @@ fn declaration_parts(
                         }
                     }
                 });
+            }
+            (_, Some(_)) if flag.starts_with("prefill from ") && field.prefill.is_none() => {
+                let name = &flag[13..];
+                lines::field_name(name, site.after("prefill from "))?;
+                field.prefill = Some(name.into());
             }
             (_, Some(_)) if flag.starts_with("was ") && field.previous_names.is_empty() => {
                 for name in flag[4..].split('|') {
@@ -248,21 +300,14 @@ fn field_type(text: &str, site: Site) -> Result<FieldType, Diagnostic> {
             T::Number(units)
         }
         _ if text.starts_with("money ") && currency(&text[6..]) => T::Money(Some(text[6..].into())),
-        _ if group(text, "choice").is_some() => {
-            let values: Vec<_> = group(text, "choice")
-                .unwrap()
-                .split('|')
-                .map(|value| lines::unquote(value, site))
-                .collect::<Result<_, _>>()?;
-            let mut seen = std::collections::BTreeSet::new();
-            if values
-                .iter()
-                .any(|value| value.is_empty() || !seen.insert(value))
-            {
-                return Err(site.error("List distinct nonempty choice values"));
-            }
-            T::Choice(values)
-        }
+        _ if group(text, "choice").is_some() => T::Choice(choices(
+            group(text, "choice").unwrap(),
+            site.after("choice("),
+        )?),
+        _ if group(text, "list").is_some() => list(field_type(
+            group(text, "list").unwrap(),
+            site.after("list("),
+        )?),
         _ if group(text, "link").is_some() || group(text, "links").is_some() => {
             let (target, many) = if let Some(target) = group(text, "link") {
                 (target, false)
@@ -408,7 +453,7 @@ pub(crate) fn coerce(kind: &FieldType, value: &Value, site: Site) -> Result<Valu
                 .ok_or_else(|| site.error("Use a duration such as 2min, 2h or 2mo"))?,
         },
         T::Choice(choices)
-            if text.is_some_and(|text| choices.iter().any(|choice| choice == text)) =>
+            if text.is_some_and(|text| choices.iter().any(|choice| choice.value == text)) =>
         {
             value.clone()
         }
