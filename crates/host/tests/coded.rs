@@ -105,6 +105,27 @@ impl Fixture {
             .await
     }
 
+    async fn browser_credential(&self) -> (calternal_types::InstallationId, String) {
+        use calternal_auth::token::{hash, new_session_token};
+        use calternal_types::InstallationId;
+    let installation = InstallationId::new();
+    let credential = new_session_token().unwrap();
+    // A disposable auth database supplies the normal session lookup path.
+    let db_path = self._root.path().join("auth/system/auth.db");
+    let account = self.owner.to_string();
+    let digest = hash(&credential);
+    tokio::task::spawn_blocking(move || {
+        let now = calternal_types::now_ms();
+        let db = rusqlite::Connection::open(db_path).unwrap();
+        db.execute(
+            "INSERT INTO installations(id,user_id,kind,name,token_hash,created_at,last_seen_at,expires_at)
+             VALUES (?1,?2,'browser','Test browser',?3,?4,?4,?5)",
+            rusqlite::params![installation.to_string(), account, digest, now, now + 60_000],
+        ).unwrap();
+    }).await.unwrap();
+        (installation, credential)
+    }
+
     async fn chat(&self) -> Value {
         self.call(self.owner.into(), "s.write", json!({"changes":[{"op":"add","kind":"calternal-chat.chats","fields":{"title":"A small chat"}}]}), None)
             .await.unwrap()["changes"][0]["id"].clone()
@@ -381,7 +402,8 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
     f.install(neighbor.path().to_owned()).await.unwrap();
     let chat = f.chat().await;
 
-    let send = |key, filler: Option<&str>, hint: Option<&str>| {
+    let (_, credential) = f.browser_credential().await;
+    let send = |key: Option<&str>, filler: Option<&str>, hint: Option<&str>| {
         let mut envelope = json!({
             "call":"calternal-chat.chats.send",
             "idempotency_key":key,
@@ -393,24 +415,26 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
         if let Some(hint) = hint {
             envelope["input"]["harness"] = json!(hint);
         }
-        f.host.clone().trusted_call(
-            f.owner.into(),
+        f.host.clone().session_call(
+            &credential,
             f.space,
             serde_json::from_value(envelope).unwrap(),
         )
     };
 
-    let receipt = send("selected", Some("selected-harness"), None)
+    assert_eq!(send(None, Some("selected-harness"), None).await.unwrap_err().code, ErrorCode::InvalidInput);
+
+    let receipt = send(Some("selected"), Some("selected-harness"), None)
         .await
         .unwrap();
     assert_eq!(
-        send("selected", Some("selected-harness"), None)
+        send(Some("selected"), Some("selected-harness"), None)
             .await
             .unwrap(),
         receipt
     );
     assert_eq!(
-        send("selected", None, None).await.unwrap_err().code,
+        send(Some("selected"), None, None).await.unwrap_err().code,
         ErrorCode::Conflict
     );
     for (key, filler, hint) in [
@@ -426,7 +450,7 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
             Some("selected-harness.runs.start"),
         ),
     ] {
-        let error = send(key, filler, hint).await.unwrap_err();
+        let error = send(Some(key), filler, hint).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Forbidden, "{key}");
     }
 

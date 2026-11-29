@@ -241,8 +241,6 @@ async fn foreign_kind_viewer_state_is_absent_from_reads_queries_and_matching() {
 
 #[tokio::test]
 async fn revoked_installation_cannot_commit_the_next_worker_callback() {
-    use calternal_auth::token::{hash, new_session_token};
-    use calternal_types::InstallationId;
 
     let f = Fixture::new().await;
     f.install(checkout().join("plugins-v2/calternal-chat"))
@@ -268,21 +266,7 @@ async fn revoked_installation_cannot_commit_the_next_worker_callback() {
             });
         "#).unwrap();
     f.install(bundle.path().to_owned()).await.unwrap();
-    let installation = InstallationId::new();
-    let credential = new_session_token().unwrap();
-    // A disposable auth database supplies the normal session lookup path.
-    let db_path = f._root.path().join("auth/system/auth.db");
-    let account = f.owner.to_string();
-    let digest = hash(&credential);
-    tokio::task::spawn_blocking(move || {
-        let now = calternal_types::now_ms();
-        let db = rusqlite::Connection::open(db_path).unwrap();
-        db.execute(
-            "INSERT INTO installations(id,user_id,kind,name,token_hash,created_at,last_seen_at,expires_at)
-             VALUES (?1,?2,'browser','Test browser',?3,?4,?4,?5)",
-            rusqlite::params![installation.to_string(), account, digest, now, now + 60_000],
-        ).unwrap();
-    }).await.unwrap();
+    let (installation, credential) = f.browser_credential().await;
     let (host, space) = (f.host.clone(), f.space);
     let pending = tokio::spawn(async move {
         host.session_call(
