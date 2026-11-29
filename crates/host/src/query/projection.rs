@@ -173,7 +173,16 @@ pub(super) fn row(
             steps,
         )
     })?;
-    let computed = map(computed, budget)?;
+    let mut computed = map(computed, budget)?;
+    computed
+        .as_object_mut()
+        .expect("computed field map")
+        .extend(
+            map(&input.added_computed, budget)?
+                .as_object()
+                .expect("added field map")
+                .clone(),
+        );
     let mut state = serde_json::Map::new();
     if let Some(values) = &input.state {
         for key in kind.state.keys() {
@@ -183,6 +192,15 @@ pub(super) fn row(
         }
     }
     let mut result = base(row, budget)?;
+    result["fields"]
+        .as_object_mut()
+        .expect("stored field map")
+        .extend(
+            map(&input.added, budget)?
+                .as_object()
+                .expect("added field map")
+                .clone(),
+        );
     result["computed"] = computed;
     result["state"] = Value::Object(state);
     result["when"] = json!(when);
@@ -190,11 +208,13 @@ pub(super) fn row(
 }
 
 pub(super) fn base(row: &Row, budget: &mut Budget) -> Result<Value> {
-    for (key, value) in &row.fields {
+    let mut fields = serde_json::Map::new();
+    for (key, value) in row.fields.iter().filter(|(key, _)| !key.contains('.')) {
         budget.json(key, value)?;
+        fields.insert(key.clone(), value.clone());
     }
     Ok(
-        json!({"id":row.head.id,"kind":row.head.kind,"fields":row.fields,
+        json!({"id":row.head.id,"kind":row.head.kind,"fields":fields,
         "version":row.head.version,"edited":row.head.edited}),
     )
 }

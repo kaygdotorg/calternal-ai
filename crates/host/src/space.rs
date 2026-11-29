@@ -428,7 +428,8 @@ impl Space {
             name if self.coded(name).is_ok() => Err(Error::unavailable(
                 "Coded operations require an isolated asynchronous worker.",
             )),
-            _ => Err(Error::forbidden("Call is unavailable.")),
+            name => crate::query::open_extension(self, actor, name, &call.input)?
+                .ok_or_else(|| Error::forbidden("Call is unavailable.")),
         }
     }
 

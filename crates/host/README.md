@@ -47,6 +47,16 @@ status in `s.declarations` and set it with
 The ledger keeps selections across restarts. Viewer state actions keep a
 separate install gate because the viewer state route sets keys directly.
 
+A kind extension adds namespaced fields, menu actions and presentation
+entries to an installed visible kind. Dotted extension fields stay on the
+item and are visible to the person and to their provider when authorized.
+A person can change added keys on outside-editable kinds. A worker needs
+read permission on the target and can write only its own added keys.
+Named coded contributions register as `owner.kind.operation` in their own
+worker and are called as `owner.kind.provider.operation`. An added open
+operation returns a query page and creates no items. Sidebar extensions and
+coded operations on dynamic selectors still require host support.
+
 A kind or collection query accepts optional `search` text. It matches
 declared stored and computed fields and the Markdown body when declared.
 Grouped collections return per-row group keys and group totals over all
