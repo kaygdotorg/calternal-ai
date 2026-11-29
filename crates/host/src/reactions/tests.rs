@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::Call;
-use calternal_types::SpaceId;
 use calternal_auth::{Auth, AuthConfig};
+use calternal_types::SpaceId;
 
 #[test]
 fn pure_write_replay_does_not_report_a_commit() {

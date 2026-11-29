@@ -154,7 +154,16 @@ pub(crate) fn write(
         space.permits(actor, &head.kind, true)?;
         let kind = space.kind(&head.kind)?;
         operation(&kind, actor, "append record", None)?;
-        let value = records::append(space, actor, head, record.clone(), now, receipt.as_ref(), observations, None)?;
+        let value = records::append(
+            space,
+            actor,
+            head,
+            record.clone(),
+            now,
+            receipt.as_ref(),
+            observations,
+            None,
+        )?;
         return Ok(Written {
             value,
             disposition: Disposition::Committed,

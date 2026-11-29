@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-pub(crate) use outbox::{SCHEMA, next_observation};
 use outbox::{OUTBOX_BYTES, OUTBOX_EVENTS};
+pub(crate) use outbox::{SCHEMA, next_observation};
 
 // A qualified kind is the default selector. Prefix a collection with
 // collection: if it shares a name with a kind.
@@ -105,15 +105,27 @@ impl Observations {
             return None;
         }
         let caller = identity(actor).0;
-        let listeners: Vec<_> = space.code.iter()
+        let listeners: Vec<_> = space
+            .code
+            .iter()
             .filter(|(id, _)| id.as_str() != caller && !chain.plugins.contains(id))
             .flat_map(|(id, installed)| {
-                installed.registration.changes.iter().filter_map(move |selector| {
-                    let (collection, kind) =
-                        resolve_selector(&space.plugins[id], &space.plugins, selector)?;
-                    Some(Listener { plugin: id.clone(), selector: selector.clone(), collection, kind })
-                })
-            }).collect();
+                installed
+                    .registration
+                    .changes
+                    .iter()
+                    .filter_map(move |selector| {
+                        let (collection, kind) =
+                            resolve_selector(&space.plugins[id], &space.plugins, selector)?;
+                        Some(Listener {
+                            plugin: id.clone(),
+                            selector: selector.clone(),
+                            collection,
+                            kind,
+                        })
+                    })
+            })
+            .collect();
         (!listeners.is_empty()).then(|| Self {
             authority: Authority {
                 actor: actor.clone(),
@@ -139,28 +151,47 @@ impl Observations {
         records: Option<&[Record]>,
     ) -> Result<()> {
         let before = space.rows.get(&id);
-        let Some(row) = after.or(before) else { return Ok(()) };
+        let Some(row) = after.or(before) else {
+            return Ok(());
+        };
         let mut snapshots = None;
-        for listener in self.listeners.iter().filter(|listener| listener.kind == row.head.kind) {
-            let before_member = before.map(|row| self.matches(space, listener, row, None))
-                .transpose()?.unwrap_or(false);
-            let after_member = after.map(|row| self.matches(space, listener, row, records))
-                .transpose()?.unwrap_or(false);
+        for listener in self
+            .listeners
+            .iter()
+            .filter(|listener| listener.kind == row.head.kind)
+        {
+            let before_member = before
+                .map(|row| self.matches(space, listener, row, None))
+                .transpose()?
+                .unwrap_or(false);
+            let after_member = after
+                .map(|row| self.matches(space, listener, row, records))
+                .transpose()?
+                .unwrap_or(false);
             if !before_member && !after_member {
                 continue;
             }
-            let bytes = before.map_or(0, |row| row.head.prefix as usize)
+            let bytes = before
+                .map_or(0, |row| row.head.prefix as usize)
                 .saturating_add(after.map_or(0, |row| row.head.prefix as usize));
             let remaining = OUTBOX_BYTES - self.bytes;
             if self.batch.events.len() == OUTBOX_EVENTS || bytes > remaining {
                 return Err(observation_limit());
             }
             let (before, after) = snapshots.get_or_insert_with(|| {
-                (before.map(snapshot), after.map(snapshot).unwrap_or_default())
+                (
+                    before.map(snapshot),
+                    after.map(snapshot).unwrap_or_default(),
+                )
             });
-            let key = blake3::Hash::from_bytes(space.hash(
-                &serde_json::to_vec(&(self.key, id, &listener.plugin, &listener.selector)).map_err(internal)?
-            )).to_hex().to_string();
+            let key = blake3::Hash::from_bytes(
+                space.hash(
+                    &serde_json::to_vec(&(self.key, id, &listener.plugin, &listener.selector))
+                        .map_err(internal)?,
+                ),
+            )
+            .to_hex()
+            .to_string();
             let event = Observation {
                 authority: self.authority.clone(),
                 plugin: listener.plugin.clone(),
@@ -173,7 +204,9 @@ impl Observations {
             let encoded = calternal_plugin_host::bounded_json(&event, remaining)
                 .map_err(|_| observation_limit())?;
             self.bytes += bytes.max(encoded.len());
-            self.batch.events.push((key, String::from_utf8(encoded).map_err(internal)?));
+            self.batch
+                .events
+                .push((key, String::from_utf8(encoded).map_err(internal)?));
         }
         Ok(())
     }
@@ -187,9 +220,11 @@ impl Observations {
     ) -> Result<Batch> {
         let mut after = space.row(next.id)?.clone();
         after.head = next.clone();
-        let mut records = if self.listeners.iter().any(|listener| {
-            listener.kind == next.kind && listener.collection.is_some()
-        }) {
+        let mut records = if self
+            .listeners
+            .iter()
+            .any(|listener| listener.kind == next.kind && listener.collection.is_some())
+        {
             space.records(next.id)?
         } else {
             Vec::new()
@@ -246,7 +281,10 @@ impl Space {
 }
 
 fn observation_limit() -> Error {
-    Error::new(ErrorCode::TooLarge, "Change deliveries exceed the observation budget.")
+    Error::new(
+        ErrorCode::TooLarge,
+        "Change deliveries exceed the observation budget.",
+    )
 }
 
 fn snapshot(row: &Row) -> Value {

@@ -360,12 +360,7 @@ pub(crate) fn encode(
         .unwrap_or_default();
     apply_fields(&kind.records, &mut fields, input.fields, existing.is_none())?;
     let (anchor, author, at, run) = match existing {
-        Some((row, _)) => (
-            row.anchor.clone(),
-            row.author.clone(),
-            row.at,
-            None,
-        ),
+        Some((row, _)) => (row.anchor.clone(), row.author.clone(), row.at, None),
         None => {
             let run = match actor.via {
                 Some(Via::Run { id, .. }) => Some(RunWriter {

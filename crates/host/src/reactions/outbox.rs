@@ -26,25 +26,33 @@ CREATE TABLE IF NOT EXISTS change_delivery_failures (
 
 impl Batch {
     pub(super) fn reserve(&self, db: &Connection) -> Result<()> {
-        let count: i64 = db.query_row(
-            "SELECT count(DISTINCT batch) FROM change_deliveries",
-            [],
-            |row| row.get(0),
-        ).map_err(internal)?;
+        let count: i64 = db
+            .query_row(
+                "SELECT count(DISTINCT batch) FROM change_deliveries",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(internal)?;
         if count >= OUTBOX_REQUESTS {
-            return Err(Error::unavailable("Too many change deliveries are awaiting retry."));
+            return Err(Error::unavailable(
+                "Too many change deliveries are awaiting retry.",
+            ));
         }
         Ok(())
     }
 
     /// Install the reserved queue entries inside the publication transaction.
     pub(crate) fn store(&self, tx: &Connection, account: AccountId, now: i64) -> Result<()> {
-        let Some((batch, _)) = self.events.first() else { return Ok(()) };
-        let mut insert = tx.prepare_cached(
-            "INSERT INTO change_deliveries VALUES (?1,?2,?3,?4,0,?5)",
-        ).map_err(internal)?;
+        let Some((batch, _)) = self.events.first() else {
+            return Ok(());
+        };
+        let mut insert = tx
+            .prepare_cached("INSERT INTO change_deliveries VALUES (?1,?2,?3,?4,0,?5)")
+            .map_err(internal)?;
         for (event, data) in &self.events {
-            insert.execute(params![event, batch, account.to_string(), now, data]).map_err(internal)?;
+            insert
+                .execute(params![event, batch, account.to_string(), now, data])
+                .map_err(internal)?;
         }
         Ok(())
     }
@@ -52,29 +60,39 @@ impl Batch {
 
 /// Find the account of one ready delivery without opening item files or workers.
 pub(crate) fn next_observation(db: &Connection) -> Result<Option<AccountId>> {
-    let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='change_deliveries')",
-        [],
-        |row| row.get(0),
-    ).map_err(internal)?;
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='change_deliveries')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(internal)?;
     if !exists {
         return Ok(None);
     }
-    let account: Option<String> = db.query_row(
-        "SELECT account FROM change_deliveries WHERE due<=?1 ORDER BY due,rowid LIMIT 1",
-        [calternal_types::now_ms()],
-        |row| row.get(0),
-    ).optional().map_err(internal)?;
+    let account: Option<String> = db
+        .query_row(
+            "SELECT account FROM change_deliveries WHERE due<=?1 ORDER BY due,rowid LIMIT 1",
+            [calternal_types::now_ms()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
     let account = match account {
         Some(account) => Some(account),
-        None => db.query_row(
-            "SELECT json_extract(data,'$.actor.account') FROM pending_append
+        None => db
+            .query_row(
+                "SELECT json_extract(data,'$.actor.account') FROM pending_append
              WHERE json_type(data,'$.deliveries.events[0]') IS NOT NULL",
-            [],
-            |row| row.get(0),
-        ).optional().map_err(internal)?,
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(internal)?,
     };
-    account.map(|id| AccountId::parse(&id).map_err(internal)).transpose()
+    account
+        .map(|id| AccountId::parse(&id).map_err(internal))
+        .transpose()
 }
 
 pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
@@ -85,7 +103,9 @@ pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
         [now],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional().map_err(internal)?;
-    let Some((key, attempts, data)) = row else { return Ok(None) };
+    let Some((key, attempts, data)) = row else {
+        return Ok(None);
+    };
     if attempts == ATTEMPTS {
         fail(&tx, &key, attempts, "Interrupted without acknowledgment")?;
         tx.commit().map_err(internal)?;
@@ -97,7 +117,8 @@ pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
     tx.execute(
         "UPDATE change_deliveries SET attempts=attempts+1,due=?2 WHERE event=?1",
         params![key, now + delay],
-    ).map_err(internal)?;
+    )
+    .map_err(internal)?;
     tx.commit().map_err(internal)?;
     serde_json::from_str(&data).map(Some).map_err(internal)
 }
@@ -105,22 +126,26 @@ pub(super) fn begin(db: &mut Connection) -> Result<Option<Observation>> {
 pub(super) fn complete(db: &mut Connection, key: &str, error: Option<ErrorCode>) -> Result<()> {
     match error {
         None => {
-            db.execute("DELETE FROM change_deliveries WHERE event=?1", [key]).map_err(internal)?;
+            db.execute("DELETE FROM change_deliveries WHERE event=?1", [key])
+                .map_err(internal)?;
         }
         Some(error) => {
             let tx = db.transaction().map_err(internal)?;
-            let attempts: i64 = tx.query_row(
-                "SELECT attempts FROM change_deliveries WHERE event=?1",
-                [key],
-                |row| row.get(0),
-            ).map_err(internal)?;
+            let attempts: i64 = tx
+                .query_row(
+                    "SELECT attempts FROM change_deliveries WHERE event=?1",
+                    [key],
+                    |row| row.get(0),
+                )
+                .map_err(internal)?;
             if attempts == ATTEMPTS {
                 fail(&tx, key, attempts, &format!("{error:?}"))?;
             } else {
                 tx.execute(
                     "UPDATE change_deliveries SET due=?2 WHERE event=?1",
                     params![key, calternal_types::now_ms() + (500i64 << (attempts - 1))],
-                ).map_err(internal)?;
+                )
+                .map_err(internal)?;
             }
             tx.commit().map_err(internal)?;
         }
@@ -132,14 +157,17 @@ fn fail(tx: &Connection, key: &str, attempts: i64, reason: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO change_delivery_failures(event,at,attempts,reason) VALUES (?1,?2,?3,?4)",
         params![key, calternal_types::now_ms(), attempts, reason],
-    ).map_err(internal)?;
+    )
+    .map_err(internal)?;
     tx.execute(
         "DELETE FROM change_delivery_failures WHERE seq <= (
             SELECT seq FROM change_delivery_failures ORDER BY seq DESC LIMIT 1 OFFSET ?1
         )",
         [FAILED_LIMIT],
-    ).map_err(internal)?;
-    tx.execute("DELETE FROM change_deliveries WHERE event=?1", [key]).map_err(internal)?;
+    )
+    .map_err(internal)?;
+    tx.execute("DELETE FROM change_deliveries WHERE event=?1", [key])
+        .map_err(internal)?;
     Ok(())
 }
 
@@ -170,21 +198,38 @@ mod tests {
             before: None,
             after: serde_json::Value::Null,
         };
-        Batch { events: vec![(event.key.clone(), serde_json::to_string(&event).unwrap())] }
-            .store(&db, actor.account, 0).unwrap();
+        Batch {
+            events: vec![(event.key.clone(), serde_json::to_string(&event).unwrap())],
+        }
+        .store(&db, actor.account, 0)
+        .unwrap();
         for attempt in 1..=ATTEMPTS {
             let claimed = begin(&mut db).unwrap().unwrap();
             assert_eq!(claimed.key, event.key);
             complete(&mut db, &event.key, Some(ErrorCode::InvalidInput)).unwrap();
             assert!(begin(&mut db).unwrap().is_none());
             if attempt < ATTEMPTS {
-                assert_eq!(db.execute("UPDATE change_deliveries SET due=0", []).unwrap(), 1);
+                assert_eq!(
+                    db.execute("UPDATE change_deliveries SET due=0", [])
+                        .unwrap(),
+                    1
+                );
             }
         }
-        assert_eq!(db.query_row("SELECT attempts, reason FROM change_delivery_failures", [], |row|
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).unwrap(),
-            (ATTEMPTS, "InvalidInput".into()));
-        assert_eq!(db.query_row("SELECT count(*) FROM change_deliveries", [], |row|
-            row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(
+            db.query_row(
+                "SELECT attempts, reason FROM change_delivery_failures",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            )
+            .unwrap(),
+            (ATTEMPTS, "InvalidInput".into())
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM change_deliveries", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 }

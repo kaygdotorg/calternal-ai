@@ -1,5 +1,8 @@
 //! Request receipts for input queued to a live run.
-use super::{Actor, Arc, Error, ErrorCode, Host, Result, RunError, SpaceId, Uuid, Value, decode, internal, json, output, run_error};
+use super::{
+    Actor, Arc, Error, ErrorCode, Host, Result, RunError, SpaceId, Uuid, Value, decode, internal,
+    json, output, run_error,
+};
 use calternal_types::MAX_FRAME_BYTES;
 use serde::Deserialize;
 
@@ -84,7 +87,6 @@ impl Host {
         }
         Ok(json!({"status":"queued"}))
     }
-
 }
 fn encode_run_input(value: &Value) -> Result<Vec<u8>> {
     calternal_plugin_host::bounded_json(value, MAX_FRAME_BYTES)

@@ -1,8 +1,8 @@
 //! Lifecycle and authority for session-scoped harness programs.
 mod log;
 mod output;
-mod send;
 pub(crate) mod recovery;
+mod send;
 
 #[cfg(test)]
 mod tests;
@@ -481,7 +481,8 @@ impl Host {
             let outcome = recovery::outcome(storage, &actor, id)?
                 .ok_or_else(|| Error::not_found("Run was not found."))?;
             Ok(LogBatch::stored_exit(id, offset, outcome))
-        }).await
+        })
+        .await
     }
 
     fn run_service(&self) -> Result<Arc<RunService>> {
@@ -530,7 +531,6 @@ impl Host {
             .map_err(internal)?
     }
 }
-
 
 fn run_error(error: RunError) -> Error {
     match error {

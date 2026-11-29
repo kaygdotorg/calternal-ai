@@ -456,12 +456,12 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
     assert!(neighbor["rows"].as_array().unwrap().is_empty());
 }
 
-#[path = "coded/runs.rs"]
-mod runs;
-#[path = "coded/reaction_restart.rs"]
-mod reaction_restart;
 #[path = "coded/observations.rs"]
 mod observations;
+#[path = "coded/reaction_restart.rs"]
+mod reaction_restart;
+#[path = "coded/runs.rs"]
+mod runs;
 use observations::observer;
 
 #[tokio::test]

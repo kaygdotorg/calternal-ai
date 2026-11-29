@@ -18,8 +18,12 @@ const WORKER: &str = r#"
 "#;
 
 fn ledger(root: &Path, space: SpaceId) -> Connection {
-    let db = Connection::open(root.join("state").join(space.to_string()).join("ledger.sqlite3"))
-        .unwrap();
+    let db = Connection::open(
+        root.join("state")
+            .join(space.to_string())
+            .join("ledger.sqlite3"),
+    )
+    .unwrap();
     db.busy_timeout(Duration::from_secs(2)).unwrap();
     db
 }
@@ -35,42 +39,68 @@ impl Drop for Process {
 
 impl Process {
     fn spawn(f: &Fixture, phase: &str) -> Self {
-        Self(Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "reaction_restart::reaction_child", "--nocapture"])
-            .env("CALTERNAL_TEST_REACTION_PHASE", phase)
-            .env("CALTERNAL_TEST_REACTION_ROOT", f._root.path())
-            .env("CALTERNAL_TEST_REACTION_OWNER", f.owner.to_string())
-            .env("CALTERNAL_TEST_REACTION_SPACE", f.space.to_string())
-            .spawn().unwrap())
+        Self(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "reaction_restart::reaction_child", "--nocapture"])
+                .env("CALTERNAL_TEST_REACTION_PHASE", phase)
+                .env("CALTERNAL_TEST_REACTION_ROOT", f._root.path())
+                .env("CALTERNAL_TEST_REACTION_OWNER", f.owner.to_string())
+                .env("CALTERNAL_TEST_REACTION_SPACE", f.space.to_string())
+                .spawn()
+                .unwrap(),
+        )
     }
 
     async fn wait_for(&mut self, condition: impl Fn() -> bool) {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 assert!(self.0.try_wait().unwrap().is_none(), "host exited early");
-                if condition() { break }
+                if condition() {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        }).await.expect("host reached the test boundary");
+        })
+        .await
+        .expect("host reached the test boundary");
     }
 }
 
 #[tokio::test]
 async fn reaction_child() {
-    let Ok(phase) = std::env::var("CALTERNAL_TEST_REACTION_PHASE") else { return };
+    let Ok(phase) = std::env::var("CALTERNAL_TEST_REACTION_PHASE") else {
+        return;
+    };
     let root = PathBuf::from(std::env::var_os("CALTERNAL_TEST_REACTION_ROOT").unwrap());
-    let owner: AccountId = std::env::var("CALTERNAL_TEST_REACTION_OWNER").unwrap().parse().unwrap();
-    let space: SpaceId = std::env::var("CALTERNAL_TEST_REACTION_SPACE").unwrap().parse().unwrap();
+    let owner: AccountId = std::env::var("CALTERNAL_TEST_REACTION_OWNER")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let space: SpaceId = std::env::var("CALTERNAL_TEST_REACTION_SPACE")
+        .unwrap()
+        .parse()
+        .unwrap();
     let data = root.clone();
     let host = tokio::task::spawn_blocking(move || {
-        let auth = Auth::open(&data.join("auth"), AuthConfig::new("http://localhost").unwrap()).unwrap();
+        let auth = Auth::open(
+            &data.join("auth"),
+            AuthConfig::new("http://localhost").unwrap(),
+        )
+        .unwrap();
         let runtime = WorkerRuntime::new(
             program("CALTERNAL_TEST_BWRAP", "bwrap"),
             program("CALTERNAL_TEST_NODE", "node"),
             checkout().join("packages/plugin-sdk"),
-        ).unwrap();
-        Arc::new(Host::new(data, auth, 7).unwrap().with_worker_runtime(runtime))
-    }).await.unwrap();
+        )
+        .unwrap();
+        Arc::new(
+            Host::new(data, auth, 7)
+                .unwrap()
+                .with_worker_runtime(runtime),
+        )
+    })
+    .await
+    .unwrap();
 
     if phase == "restart" {
         host.start_maintenance();
@@ -84,7 +114,9 @@ async fn reaction_child() {
         };
         if phase == "published" {
             tokio::task::spawn_blocking(move || host.call(owner.into(), space, call))
-                .await.unwrap().unwrap();
+                .await
+                .unwrap()
+                .unwrap();
         } else {
             host.trusted_call(owner.into(), space, call).await.unwrap();
         }
@@ -97,7 +129,9 @@ async fn reaction_child() {
 async fn killed_host_recovers_publication_and_unacknowledged_effects() {
     for phase in ["published", "handled"] {
         let mut f = Fixture::new().await;
-        f.install(checkout().join("plugins-v2/calternal-chat")).await.unwrap();
+        f.install(checkout().join("plugins-v2/calternal-chat"))
+            .await
+            .unwrap();
         let bundle = tempfile::tempdir().unwrap();
         observer(bundle.path());
         std::fs::write(bundle.path().join("operations.ts"), WORKER).unwrap();
@@ -109,13 +143,19 @@ async fn killed_host_recovers_publication_and_unacknowledged_effects() {
         drop(std::mem::replace(&mut f.host, Arc::new(unused)));
         if phase == "handled" {
             // Fail only the ack transaction, after the handler has returned.
-            ledger(root, f.space).execute_batch(
-                "CREATE TRIGGER withhold_ack BEFORE DELETE ON change_deliveries
+            ledger(root, f.space)
+                .execute_batch(
+                    "CREATE TRIGGER withhold_ack BEFORE DELETE ON change_deliveries
                  BEGIN SELECT RAISE(ABORT,'test withheld acknowledgment'); END;",
-            ).unwrap();
+                )
+                .unwrap();
         }
         let count = |table: &str| -> i64 {
-            ledger(root, f.space).query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap()
+            ledger(root, f.space)
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
         };
         let mut child = Process::spawn(&f, phase);
         child.wait_for(|| root.join("crash-ready").is_file()).await;
@@ -124,19 +164,30 @@ async fn killed_host_recovers_publication_and_unacknowledged_effects() {
         drop(child);
 
         if phase == "handled" {
-            ledger(root, f.space).execute_batch(
-                "DROP TRIGGER withhold_ack; UPDATE change_deliveries SET due=0;",
-            ).unwrap();
+            ledger(root, f.space)
+                .execute_batch("DROP TRIGGER withhold_ack; UPDATE change_deliveries SET due=0;")
+                .unwrap();
         }
         let mut restarted = Process::spawn(&f, "restart");
         restarted.wait_for(|| count("change_deliveries") == 0).await;
         assert_eq!(count("head"), 3, "{phase}");
         drop(restarted);
 
-        let rows = f.call(f.owner.into(), "s.query", json!({"from":"observer.observations"}), None)
-            .await.unwrap();
-        let mut titles = rows["rows"].as_array().unwrap().iter()
-            .map(|row| row["fields"]["title"].as_str().unwrap()).collect::<Vec<_>>();
+        let rows = f
+            .call(
+                f.owner.into(),
+                "s.query",
+                json!({"from":"observer.observations"}),
+                None,
+            )
+            .await
+            .unwrap();
+        let mut titles = rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["fields"]["title"].as_str().unwrap())
+            .collect::<Vec<_>>();
         titles.sort_unstable();
         assert_eq!(titles, ["audit", "marker"], "{phase}");
     }

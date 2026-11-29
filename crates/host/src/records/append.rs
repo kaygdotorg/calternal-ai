@@ -63,8 +63,10 @@ pub(crate) fn append(
     let end = head.length;
     let (next, record, bytes) = make_append(space, &head, actor, input, now, receipt)?;
     let output = append_result(&next, &record);
-    let deliveries = observations.map(|plan| plan.append(space, &next, &record))
-        .transpose()?.unwrap_or_default();
+    let deliveries = observations
+        .map(|plan| plan.append(space, &next, &record))
+        .transpose()?
+        .unwrap_or_default();
     let pending = Pending {
         stopped_run,
         deliveries,
@@ -168,7 +170,8 @@ impl Pending<&Actor, &Receipt> {
             self.receipt,
             output,
         )?;
-        self.deliveries.store(&tx, self.actor.account, self.record.at)?;
+        self.deliveries
+            .store(&tx, self.actor.account, self.record.at)?;
         if let Some(run) = self.stopped_run {
             crate::runs::recovery::record_interruption(&tx, run, "published")?;
         }

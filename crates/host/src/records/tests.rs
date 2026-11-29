@@ -338,35 +338,77 @@ fn recovered_run_append_authenticates_run_id_plugin_and_milliseconds() {
     assert_eq!(rows[0].at, at);
     let head = &f.space.row(head.id).unwrap().head;
     let bytes = f.space.read_verified(head, &rows).unwrap();
-    let views = f.space.record_views(head, &bytes, &rows, &f.space.kind(&head.kind).unwrap()).unwrap();
+    let views = f
+        .space
+        .record_views(head, &bytes, &rows, &f.space.kind(&head.kind).unwrap())
+        .unwrap();
     assert_eq!(views[0]["writer"]["plugin"], plugin);
 
     // Make a throwaway nine-column ledger, then open its copy as a new host.
-    f.space.db.execute("ALTER TABLE records ADD COLUMN run_writer TEXT", []).unwrap();
-    f.space.db.execute("UPDATE records SET run_writer=?1", [serde_json::to_string(&claim.run).unwrap()]).unwrap();
+    f.space
+        .db
+        .execute("ALTER TABLE records ADD COLUMN run_writer TEXT", [])
+        .unwrap();
+    f.space
+        .db
+        .execute(
+            "UPDATE records SET run_writer=?1",
+            [serde_json::to_string(&claim.run).unwrap()],
+        )
+        .unwrap();
     let item = head.id;
-    let Fixture { root, id, actor, space } = f;
+    let Fixture {
+        root,
+        id,
+        actor,
+        space,
+    } = f;
     drop(space);
     let copied = tempfile::tempdir().unwrap();
-    assert!(std::process::Command::new("cp")
-        .arg("-a")
-        .arg(root.path().join("."))
-        .arg(copied.path())
-        .status().unwrap().success());
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-a")
+            .arg(root.path().join("."))
+            .arg(copied.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     let space = Space::open(copied.path(), id, 7 * 86_400_000).unwrap();
-    let copied = Fixture { root: copied, id, actor, space };
+    let copied = Fixture {
+        root: copied,
+        id,
+        actor,
+        space,
+    };
     let head = &copied.space.row(item).unwrap().head;
     let rows = copied.space.records(head.id).unwrap();
     let bytes = copied.space.read_verified(head, &rows).unwrap();
     assert_eq!(
-        copied.space.record_views(head, &bytes, &rows, &copied.space.kind(&head.kind).unwrap()).unwrap(),
+        copied
+            .space
+            .record_views(head, &bytes, &rows, &copied.space.kind(&head.kind).unwrap())
+            .unwrap(),
         views,
     );
     // The rollback release uses a positional eight-value insert.
-    copied.space.db.execute(
-        "INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![head.id.to_string(),"rollback",0,0,copied.actor.account.to_string(),at,&[0u8;32][..],99],
-    ).unwrap();
+    copied
+        .space
+        .db
+        .execute(
+            "INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                head.id.to_string(),
+                "rollback",
+                0,
+                0,
+                copied.actor.account.to_string(),
+                at,
+                &[0u8; 32][..],
+                99
+            ],
+        )
+        .unwrap();
 }
 
 #[test]

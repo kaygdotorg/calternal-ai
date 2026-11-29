@@ -145,33 +145,77 @@ async fn reopened_host_stores_one_interruption_notice_and_terminal_log() {
     let path = root.path().to_owned();
     let id = Uuid::now_v7();
     let (auth, owner, space, item) = tokio::task::spawn_blocking(move || {
-        let auth = Auth::open(&path.join("auth"), AuthConfig::new("http://localhost").unwrap()).unwrap();
+        let auth = Auth::open(
+            &path.join("auth"),
+            AuthConfig::new("http://localhost").unwrap(),
+        )
+        .unwrap();
         let owner = crate::block_on(auth.create("Owner")).unwrap().unwrap().id;
-        let space = auth.spaces().list(owner).unwrap().into_iter().find(|space| space.personal).unwrap().id;
+        let space = auth
+            .spaces()
+            .list(owner)
+            .unwrap()
+            .into_iter()
+            .find(|space| space.personal)
+            .unwrap()
+            .id;
         let host = Host::new(path, auth.clone(), 7).unwrap();
-        host.install_local(owner, space, &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../plugins-v2/calternal-chat"), true).unwrap();
+        host.install_local(
+            owner,
+            space,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../plugins-v2/calternal-chat"),
+            true,
+        )
+        .unwrap();
         let added = host.call(owner.into(), space, call("s.write", json!({
             "changes":[{"op":"add","kind":"calternal-chat.chats","fields":{"title":"Target"}}]
         }))).unwrap();
         let item: Uuid = serde_json::from_value(added["changes"][0]["id"].clone()).unwrap();
         host.with_space(&owner.into(), space, |storage| {
-            let receipt = storage.receipt("test-run-start", Some("gesture"), b"start")?.unwrap();
-            storage.runs.insert_test_run(id, space, item, Actor::plugin(owner, "calternal-chat"),
-                "calternal-chat.chats".into());
+            let receipt = storage
+                .receipt("test-run-start", Some("gesture"), b"start")?
+                .unwrap();
+            storage.runs.insert_test_run(
+                id,
+                space,
+                item,
+                Actor::plugin(owner, "calternal-chat"),
+                "calternal-chat.chats".into(),
+            );
             let run = storage.runs.find(id)?.clone();
-            recovery::save_start(storage, &run, &receipt, &json!({"id":id,"status":"running"}))
-        }).unwrap();
+            recovery::save_start(
+                storage,
+                &run,
+                &receipt,
+                &json!({"id":id,"status":"running"}),
+            )
+        })
+        .unwrap();
         (auth, owner, space, item)
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     for _ in 0..2 {
         let host = Arc::new(Host::new(root.path().to_owned(), auth.clone(), 7).unwrap());
-        let batch = host.run_log(owner.into(), space, id, Some(12)).await.unwrap();
+        let batch = host
+            .run_log(owner.into(), space, id, Some(12))
+            .await
+            .unwrap();
         let batch = serde_json::to_value(batch).unwrap();
         assert_eq!(batch["stopped"], true);
-        assert_eq!(batch["chunks"][0]["error"], "The host restarted and stopped this agent run.");
-        let read = host.trusted_call(owner.into(), space, call("s.read", json!({"item":item}))).await.unwrap();
+        assert_eq!(
+            batch["chunks"][0]["error"],
+            "The host restarted and stopped this agent run."
+        );
+        let read = host
+            .trusted_call(owner.into(), space, call("s.read", json!({"item":item})))
+            .await
+            .unwrap();
         assert_eq!(read["records"].as_array().unwrap().len(), 1);
-        assert_eq!(read["records"][0]["body"], "The host restarted and stopped this agent run.");
+        assert_eq!(
+            read["records"][0]["body"],
+            "The host restarted and stopped this agent run."
+        );
     }
 }

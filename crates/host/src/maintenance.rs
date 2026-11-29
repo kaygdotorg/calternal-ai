@@ -95,7 +95,12 @@ impl Host {
         Ok(slot)
     }
 
-    fn sweep(&self, cursor: &mut Option<ReadDir>, due: &mut Vec<(SpaceId, AccountId)>, scan_dormant: bool) -> Result<()> {
+    fn sweep(
+        &self,
+        cursor: &mut Option<ReadDir>,
+        due: &mut Vec<(SpaceId, AccountId)>,
+        scan_dormant: bool,
+    ) -> Result<()> {
         let active: Vec<_> = self
             .spaces
             .lock()
@@ -143,7 +148,9 @@ impl Host {
                 match self.sweep_dormant(id) {
                     Ok(Some(account)) => due.push((id, account)),
                     Ok(None) => (),
-                    Err(error) => { internal(error); }
+                    Err(error) => {
+                        internal(error);
+                    }
                 }
             }
         }

@@ -344,11 +344,12 @@ async fn ad_hoc_query_rejects_excess_sort_columns() {
     assert_eq!(call.unwrap_err().code, ErrorCode::InvalidInput);
 }
 
-
 #[tokio::test]
 async fn observation_limits_and_stale_writes_refuse_before_publication() {
     let f = Fixture::new().await;
-    f.install(checkout().join("plugins-v2/calternal-chat")).await.unwrap();
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
     let chat = f.chat().await;
     let bundle = tempfile::tempdir().unwrap();
     observer(bundle.path());
@@ -357,31 +358,56 @@ async fn observation_limits_and_stale_writes_refuse_before_publication() {
     let (owner, space) = (f.owner, f.space);
     tokio::task::spawn_blocking(move || {
         let write = |changes, key: String| {
-            host.call(Actor::plugin(owner, "calternal-chat"), space, Call {
-                call: "s.write".into(),
-                input: json!({ "changes": changes }),
-                idempotency_key: Some(key),
-                slot_selection: None,
-            })
+            host.call(
+                Actor::plugin(owner, "calternal-chat"),
+                space,
+                Call {
+                    call: "s.write".into(),
+                    input: json!({ "changes": changes }),
+                    idempotency_key: Some(key),
+                    slot_selection: None,
+                },
+            )
         };
         let oversized = json!([{"op":"add","kind":"calternal-chat.chats",
             "body":"x".repeat(9 * 1024 * 1024),"fields":{"title":"Oversized"}}]);
-        assert_eq!(write(oversized, "oversized".into()).unwrap_err().code, ErrorCode::TooLarge);
-        let overflow: Vec<_> = (0..129).map(|i| json!({"op":"add","kind":"calternal-chat.chats",
-            "fields":{"title":format!("Overflow {i}")}})).collect();
-        assert_eq!(write(json!(overflow), "overflow".into()).unwrap_err().code, ErrorCode::TooLarge);
+        assert_eq!(
+            write(oversized, "oversized".into()).unwrap_err().code,
+            ErrorCode::TooLarge
+        );
+        let overflow: Vec<_> = (0..129)
+            .map(|i| {
+                json!({"op":"add","kind":"calternal-chat.chats",
+            "fields":{"title":format!("Overflow {i}")}})
+            })
+            .collect();
+        assert_eq!(
+            write(json!(overflow), "overflow".into()).unwrap_err().code,
+            ErrorCode::TooLarge
+        );
         for attempt in 0..33 {
             let stale = json!([{"op":"change","item":chat,"base":0,"fields":{"archived":true}}]);
-            assert_eq!(write(stale, format!("stale-{attempt}")).unwrap_err().code, ErrorCode::Conflict);
+            assert_eq!(
+                write(stale, format!("stale-{attempt}")).unwrap_err().code,
+                ErrorCode::Conflict
+            );
         }
-        let query = host.call(owner.into(), space, Call {
-            call: "s.query".into(),
-            input: json!({"from":"calternal-chat.chats"}),
-            idempotency_key: None,
-            slot_selection: None,
-        }).unwrap();
+        let query = host
+            .call(
+                owner.into(),
+                space,
+                Call {
+                    call: "s.query".into(),
+                    input: json!({"from":"calternal-chat.chats"}),
+                    idempotency_key: None,
+                    slot_selection: None,
+                },
+            )
+            .unwrap();
         assert_eq!(query["rows"].as_array().unwrap().len(), 1);
         let valid = json!([{"op":"change","item":chat,"base":1,"fields":{"archived":true}}]);
         write(valid, "valid".into()).unwrap();
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }

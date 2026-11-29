@@ -40,8 +40,16 @@ impl Session {
 
 impl Host {
     /// Reattach a stored installation reference to its revocation gate.
-    pub(crate) fn restore_session(&self, account: AccountId, installation: InstallationId) -> Result<Session> {
-        Ok(Session { account, installation, gate: self.sessions.gate(installation)? })
+    pub(crate) fn restore_session(
+        &self,
+        account: AccountId,
+        installation: InstallationId,
+    ) -> Result<Session> {
+        Ok(Session {
+            account,
+            installation,
+            gate: self.sessions.gate(installation)?,
+        })
     }
 
     pub(crate) async fn authenticate(&self, credential: &str) -> Result<Session> {

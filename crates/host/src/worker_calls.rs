@@ -422,11 +422,18 @@ impl Host {
                         ));
                     }
                     let keyed = call.idempotency_key.is_some();
-                    if !keyed && session.is_some() && who.via.is_none()
-                        && storage.plugins[&invocation.plugin].manifest.slots.values().any(|slot| {
-                            slot.composer.is_some()
-                                && slot.input_operation.as_deref() == Some(invocation.selector.as_str())
-                        })
+                    if !keyed
+                        && session.is_some()
+                        && who.via.is_none()
+                        && storage.plugins[&invocation.plugin]
+                            .manifest
+                            .slots
+                            .values()
+                            .any(|slot| {
+                                slot.composer.is_some()
+                                    && slot.input_operation.as_deref()
+                                        == Some(invocation.selector.as_str())
+                            })
                     {
                         return Err(Error::invalid_input("A composer send needs a request key."));
                     }

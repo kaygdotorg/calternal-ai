@@ -59,9 +59,16 @@ impl Batch {
     ) -> Self {
         let offset = offset.unwrap_or(0).saturating_add(1);
         Self {
-            run, offset, stopped: true, chunks: vec![Chunk {
+            run,
+            offset,
+            stopped: true,
+            chunks: vec![Chunk {
                 offset,
-                output: Output::Exit { code: outcome.code, signal: outcome.signal, error: outcome.error },
+                output: Output::Exit {
+                    code: outcome.code,
+                    signal: outcome.signal,
+                    error: outcome.error,
+                },
             }],
         }
     }

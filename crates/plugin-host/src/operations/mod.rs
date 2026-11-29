@@ -437,12 +437,16 @@ async fn exchange(
             Method::RunSend => Some(("run-send", &mut run_inputs)),
             _ => None,
         };
-        let label = args.as_object_mut().and_then(|args| args.remove("effect_key"));
+        let label = args
+            .as_object_mut()
+            .and_then(|args| args.remove("effect_key"));
         let key = match (ordinal, label) {
             (Some((effect, _)), Some(Value::String(label)))
                 if !label.is_empty()
                     && label.len() <= 40
-                    && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
             {
                 Ok(Some(format!("{}:{effect}:named:{label}", event.key)))
             }
@@ -467,7 +471,14 @@ async fn exchange(
                 ))
             }
             Err(error) => Err(error),
-            Ok(idempotency_key) => route(Call { method, input: args, idempotency_key }).await,
+            Ok(idempotency_key) => {
+                route(Call {
+                    method,
+                    input: args,
+                    idempotency_key,
+                })
+                .await
+            }
         };
         let reply = wire::codec(move || {
             wire::reply(invocation, received, &result, remaining)

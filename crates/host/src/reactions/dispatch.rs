@@ -42,7 +42,9 @@ impl Host {
         account: AccountId,
     ) -> Result<()> {
         let slot = self.space_slot(space)?;
-        let Ok(_drain) = slot.observing.try_lock() else { return Ok(()) };
+        let Ok(_drain) = slot.observing.try_lock() else {
+            return Ok(());
+        };
         let actor = Actor::account(account);
         for _ in 0..super::OUTBOX_EVENTS {
             let host = self.clone();
@@ -60,7 +62,11 @@ impl Host {
             .map_err(internal)??;
             let Some(event) = begin else { break };
             let key = event.key.clone();
-            let error = self.deliver_observation(space, event).await.err().map(|error| error.code);
+            let error = self
+                .deliver_observation(space, event)
+                .await
+                .err()
+                .map(|error| error.code);
             let host = self.clone();
             let owner = actor.clone();
             tokio::task::spawn_blocking(move || {
@@ -80,13 +86,24 @@ impl Host {
         space: SpaceId,
         observation: Observation,
     ) -> Result<Value> {
-        let Observation { authority, plugin, selector, item, key, before, after } = observation;
+        let Observation {
+            authority,
+            plugin,
+            selector,
+            item,
+            key,
+            before,
+            after,
+        } = observation;
         let account = authority.actor.account;
         let watcher = match authority.run {
             Some(grant) => Actor::run(account, &plugin, grant.id),
             None => Actor::plugin(account, &plugin),
         };
-        let session = authority.installation.map(|id| self.restore_session(account, id)).transpose()?;
+        let session = authority
+            .installation
+            .map(|id| self.restore_session(account, id))
+            .transpose()?;
         let mut chain = Chain::default();
         chain.plugins = authority.ancestry;
         chain.durable = true;
@@ -99,41 +116,55 @@ impl Host {
         let session = chain.session.clone();
         let run = chain.run;
         let checked_selector = selector.clone();
-        let kind = before.as_ref().unwrap_or(&after)["kind"].as_str().unwrap_or_default().to_owned();
+        let kind = before.as_ref().unwrap_or(&after)["kind"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let endpoint = tokio::task::spawn_blocking(move || {
             host.with_space(&checked, space, |storage| {
                 let _admission = host.admit_session_blocking(session.as_ref())?;
                 storage.runs.admit(run.as_ref())?;
-                let matches = storage.plugins.get(&plugin)
-                    .and_then(|source| resolve_selector(source, &storage.plugins, &checked_selector))
+                let matches = storage
+                    .plugins
+                    .get(&plugin)
+                    .and_then(|source| {
+                        resolve_selector(source, &storage.plugins, &checked_selector)
+                    })
                     .is_some_and(|(_, resolved)| resolved == kind);
                 if !matches {
-                    return Err(Error::forbidden("The observer can no longer read this change."));
+                    return Err(Error::forbidden(
+                        "The observer can no longer read this change.",
+                    ));
                 }
                 host.endpoint(storage, &plugin)
             })
         })
         .await
         .map_err(internal)??;
-        self.clone().deliver(
-            endpoint,
-            watcher,
-            chain.clone(),
-            Delivery {
-                selector,
-                input: after,
-                me: Person { id: account, role: "owner".into() },
-                space,
-                event: Event {
-                    kind: EventKind::Change,
-                    durable: true,
-                    key,
-                    item: Some(item),
-                    before,
-                    request: chain.request,
-                    selected_operation: None,
+        self.clone()
+            .deliver(
+                endpoint,
+                watcher,
+                chain.clone(),
+                Delivery {
+                    selector,
+                    input: after,
+                    me: Person {
+                        id: account,
+                        role: "owner".into(),
+                    },
+                    space,
+                    event: Event {
+                        kind: EventKind::Change,
+                        durable: true,
+                        key,
+                        item: Some(item),
+                        before,
+                        request: chain.request,
+                        selected_operation: None,
+                    },
                 },
-            },
-        ).await
+            )
+            .await
     }
 }

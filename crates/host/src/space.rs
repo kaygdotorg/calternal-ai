@@ -120,8 +120,10 @@ impl Space {
                 .map_err(internal)?;
         }
         db.execute_batch(VIEWER_STATE_SCHEMA).map_err(internal)?;
-        db.execute_batch(crate::reactions::SCHEMA).map_err(internal)?;
-        db.execute_batch(crate::runs::recovery::SCHEMA).map_err(internal)?;
+        db.execute_batch(crate::reactions::SCHEMA)
+            .map_err(internal)?;
+        db.execute_batch(crate::runs::recovery::SCHEMA)
+            .map_err(internal)?;
         let key: Option<Vec<u8>> = db
             .query_row("SELECT key FROM key_material WHERE id=1", [], |row| {
                 row.get(0)
