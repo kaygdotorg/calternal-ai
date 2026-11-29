@@ -23,13 +23,13 @@ pub struct ProgramBinding {
     pub(super) relative_path: PathBuf,
     /// Whether the manifest binding names an image.
     pub(super) image: bool,
-    /// Exact outbound hosts declared by the installed plugin.
+    /// Outbound scope declared by the installed plugin.
     pub(super) policy: EgressPolicy,
 }
 
 impl ProgramBinding {
     /// Bind a program ID to a plugin-relative executable or image path and the
-    /// exact outbound hosts taken from the host-validated manifest.
+    /// outbound scope taken from the Owner-approved manifest.
     pub fn new(
         plugin_id: impl Into<String>,
         program_id: impl Into<String>,

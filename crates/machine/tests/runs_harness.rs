@@ -137,3 +137,79 @@ async fn installed_wrapper_echoes_with_machine_managed_egress_and_control() {
     assert_eq!(reply, "Echo: hello from slice 6");
     service.stop(run.id, &actor).await.unwrap();
 }
+
+#[tokio::test]
+async fn base_image_bootstraps_claude_without_sign_in() {
+    use calternal_machine::egress::{
+        ConnectProxy, EgressPolicy, RunControl, SystemResolver, TcpDialer,
+    };
+
+    let Ok(image) = std::env::var("CALTERNAL_TEST_BOOTSTRAP_IMAGE") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let proxy = ConnectProxy::start(
+        &root.path().join("proxy.sock"),
+        EgressPolicy::new(["the public web"]).unwrap(),
+        Arc::new(SystemResolver::default()),
+        Arc::new(TcpDialer),
+    )
+    .await
+    .unwrap();
+    let mut control = RunControl::start(&root.path().join("control.sock"))
+        .await
+        .unwrap();
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins-v2/calternal-chat-claude-code")
+        .canonicalize()
+        .unwrap();
+    let name = format!("calternal-bootstrap-proof-{}", Uuid::now_v7());
+    let args = [
+        "run",
+        "--rm",
+        "--name",
+        &name,
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=all",
+        "--security-opt=no-new-privileges",
+        "--env",
+        "HOME=/home/agent",
+        "--tmpfs",
+        "/home/agent:mode=0700,size=768m,nosuid,nodev,exec",
+        "--volume",
+        &format!("{}:/opt/calternal-plugin:ro", plugin.display()),
+        "--volume",
+        &format!("{}:/run/calternal-egress:ro", root.path().display()),
+        &image,
+        "sh",
+        "-ec",
+        "if command -v claude; then exit 1; fi
+         /opt/calternal-plugin/programs/calternal-provider-claude-code </dev/null
+         /home/agent/.local/share/calternal-claude-code/node_modules/.bin/claude --version",
+    ];
+    let mut command = tokio::process::Command::new("podman");
+    command.args(args).kill_on_drop(true);
+    let (ready, output) = tokio::join!(
+        control.wait_ready(),
+        timeout(Duration::from_secs(110), command.output()),
+    );
+    let _ = tokio::process::Command::new("podman")
+        .args(["rm", "--force", "--ignore", &name])
+        .output()
+        .await;
+    proxy.shutdown().await.unwrap();
+    ready.unwrap();
+    let output = output.unwrap().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .ends_with("(Claude Code)")
+    );
+}

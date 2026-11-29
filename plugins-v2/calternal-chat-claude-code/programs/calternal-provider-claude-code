@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import net from "node:net";
+import { access, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -52,6 +54,48 @@ function waitForControl(socketPath) {
   });
 }
 
+async function prepareClaude(env) {
+  const prefix = path.join(env.HOME, ".local", "share", "calternal-claude-code");
+  const bin = path.join(prefix, "node_modules", ".bin");
+  const paths = (env.PATH || "/usr/bin:/bin").split(path.delimiter);
+  for (const dir of [bin, ...paths]) {
+    try {
+      await access(path.join(dir, "claude"), constants.X_OK);
+      env.PATH = [bin, ...paths].join(path.delimiter);
+      return;
+    } catch {}
+  }
+
+  const { source } = JSON.parse(await readFile(
+    "/opt/calternal-provider/dist/runtime.json", "utf8",
+  ));
+  if (!/^@anthropic-ai\/claude-code@[0-9]+\.[0-9]+\.[0-9]+$/.test(source)) {
+    throw new Error("Claude Code package needs a pinned version");
+  }
+  const proxy = "http://127.0.0.1:17853";
+  const install = spawn("/usr/local/bin/npm", [
+    "install", "--prefix", prefix, "--no-audit", "--no-fund",
+    "--registry=https://registry.npmjs.org", source,
+  ], {
+    env: {
+      ...env,
+      HTTP_PROXY: proxy,
+      HTTPS_PROXY: proxy,
+      NO_PROXY: "",
+      npm_config_fetch_retries: "0",
+      npm_config_fetch_timeout: "90000",
+    },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const code = await new Promise(resolve => {
+    install.once("error", () => resolve(127));
+    install.once("exit", status => resolve(status));
+  });
+  if (code !== 0) throw new Error("Claude Code installation failed");
+  await access(path.join(bin, "claude"), constants.X_OK);
+  env.PATH = [bin, ...paths].join(path.delimiter);
+}
+
 function stop(child) {
   if (!child || child.exitCode !== null) return Promise.resolve();
   return new Promise(resolve => {
@@ -73,9 +117,10 @@ try {
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   await waitForBridge(bridge);
-  env.PATH = [path.join(pluginRoot, "bin"), env.PATH || "/usr/bin:/bin"].join(path.delimiter);
   env.CALTERNAL_RUN_CONTROL_SOCKET ||= "/run/calternal-egress/control.sock";
   control = await waitForControl(env.CALTERNAL_RUN_CONTROL_SOCKET);
+  await prepareClaude(env);
+  env.PATH = [path.join(pluginRoot, "bin"), env.PATH].join(path.delimiter);
   const child = spawn(adapter, process.argv.slice(2), { env, stdio: "inherit" });
   const forward = signal => child.kill(signal);
   process.on("SIGTERM", forward);

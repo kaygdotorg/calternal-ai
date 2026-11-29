@@ -19,14 +19,6 @@ mkdir -p "$context/plugins/calternal-claude-code"
 cp -R "$adapter/dist" "$adapter/bin" "$context/plugins/calternal-claude-code/"
 cp "$adapter/Containerfile" "$context/Containerfile"
 
-cat >> "$context/Containerfile" <<'CONTAINER'
-
-RUN package=$(node -p 'require("/opt/calternal-provider/dist/runtime.json").source') \
-    && npm install --global --no-audit --no-fund --registry=https://registry.npmjs.org "$package" \
-    && claude --version \
-    && npm cache clean --force
-CONTAINER
-
 printf '{"auths":{}}\n' > "$context/auth.json"
 podman build --authfile "$context/auth.json" --build-arg "BASE_IMAGE=$base" -t "$image" "$context"
 podman image inspect --format '{{.Id}}' "$image"

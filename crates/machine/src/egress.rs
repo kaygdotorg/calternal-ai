@@ -1,7 +1,7 @@
 //! Host-side CONNECT egress for harness containers.
 //!
 //! The container has no network interface. Its loopback bridge forwards CONNECT
-//! bytes over a mounted Unix socket; this module checks each declared hostname,
+//! bytes over a mounted Unix socket; this module checks the installed scope,
 //! resolves it on the host for every connection, refuses unsafe answers, and
 //! dials the already-checked address without resolving again.
 mod policy;
@@ -22,7 +22,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UnixListener, UnixStream},
-    sync::{Semaphore, oneshot},
+    sync::{Semaphore, oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
 use tunnel::Limits;
@@ -90,27 +90,36 @@ impl EgressDialer for TcpDialer {
     }
 }
 
-/// Exact host allowlist taken from the installed plugin outbound declaration.
+/// Outbound scope taken from the Owner-approved plugin declaration.
 #[derive(Clone, Debug)]
 pub struct EgressPolicy {
     hosts: HashSet<String>,
+    public_web: bool,
     exclusions: Arc<[ipnet::IpNet]>,
 }
 
 impl EgressPolicy {
-    /// Build an exact DNS-name allowlist. IP literals, wildcards, local names,
-    /// malformed labels and names with a trailing dot are refused.
+    /// Build an exact DNS-name allowlist or accept the explicit "the public web"
+    /// scope. Both policies reject IP literals, wildcards, local names, malformed
+    /// labels and names with a trailing dot. Both check every DNS answer.
     pub fn new<I, S>(hosts: I) -> Result<Self, EgressError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
         let mut allowed = HashSet::new();
+        let mut public_web = false;
         for host in hosts {
-            allowed.insert(normalize_hostname(host.as_ref())?);
+            match host.as_ref() {
+                "the public web" => public_web = true,
+                host => {
+                    allowed.insert(normalize_hostname(host)?);
+                }
+            }
         }
         Ok(Self {
             hosts: allowed,
+            public_web,
             exclusions: Arc::default(),
         })
     }
@@ -129,7 +138,7 @@ impl EgressPolicy {
     }
 
     fn allows(&self, host: &str) -> bool {
-        self.hosts.contains(host)
+        self.public_web || self.hosts.contains(host)
     }
 }
 
@@ -175,7 +184,12 @@ impl ConnectProxy {
         resolver: Arc<dyn EgressResolver>,
         dialer: Arc<dyn EgressDialer>,
     ) -> Result<Self, EgressError> {
-        Self::start_limited(socket, policy, resolver, dialer, Limits::default()).await
+        let limits = if policy.public_web {
+            Limits::public_web()
+        } else {
+            Limits::default()
+        };
+        Self::start_limited(socket, policy, resolver, dialer, limits).await
     }
 
     async fn start_limited(
@@ -191,6 +205,8 @@ impl ConnectProxy {
             let mut connections = JoinSet::new();
             let budget = Arc::new(AtomicU64::new(limits.bytes));
             let policy = Arc::new(policy);
+            let (closing, _) = watch::channel(false);
+            let mut accepted_count = 0;
             loop {
                 tokio::select! {
                     biased;
@@ -198,22 +214,27 @@ impl ConnectProxy {
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept() => match accepted {
                         Ok((client, _)) => {
-                            if connections.len() >= limits.concurrent || budget.load(Ordering::Relaxed) == 0 {
+                            if accepted_count >= limits.connections
+                                || connections.len() >= limits.concurrent
+                                || budget.load(Ordering::Relaxed) == 0
+                            {
                                 continue;
                             }
+                            accepted_count += 1;
+                            let closing = closing.subscribe();
                             let policy = Arc::clone(&policy);
                             let resolver = Arc::clone(&resolver);
                             let dialer = Arc::clone(&dialer);
                             let budget = Arc::clone(&budget);
                             connections.spawn(async move {
-                                serve_connection(client, &policy, resolver.as_ref(), dialer.as_ref(), &budget, limits).await;
+                                serve_connection(client, &policy, resolver.as_ref(), dialer.as_ref(), &budget, limits, closing).await;
                             });
                         }
                         Err(_) => break,
                     },
                 }
             }
-            connections.abort_all();
+            closing.send_replace(true);
             while connections.join_next().await.is_some() {}
         });
         Ok(Self {
@@ -258,12 +279,32 @@ async fn serve_connection(
     dialer: &dyn EgressDialer,
     budget: &AtomicU64,
     limits: Limits,
+    mut closing: watch::Receiver<bool>,
 ) {
+    let shutdown = async {
+        let _ = closing.wait_for(|closing| *closing).await;
+    };
+    tokio::pin!(shutdown);
     let connect = handshake(&mut client, policy, resolver, dialer);
-    if let Ok(Some((upstream, request, header_end))) =
-        tokio::time::timeout(limits.handshake, connect).await
-    {
-        tunnel::relay(client, upstream, &request[header_end..], budget, limits).await;
+    let connected = tokio::select! {
+        biased;
+        () = &mut shutdown => return,
+        result = tokio::time::timeout(limits.handshake, connect) => result,
+    };
+    if let Ok(Some((host, upstream, request, header_end))) = connected {
+        let (to_upstream, to_run) = tunnel::relay(
+            client,
+            upstream,
+            &request[header_end..],
+            budget,
+            limits,
+            shutdown,
+        )
+        .await;
+        let _ = tokio::task::spawn_blocking(move || {
+            eprintln!("harness egress bytes {host} to_upstream {to_upstream} to_run {to_run}");
+        })
+        .await;
     }
 }
 
@@ -272,7 +313,7 @@ async fn handshake(
     policy: &EgressPolicy,
     resolver: &dyn EgressResolver,
     dialer: &dyn EgressDialer,
-) -> Option<(TcpStream, Vec<u8>, usize)> {
+) -> Option<(String, TcpStream, Vec<u8>, usize)> {
     let mut request = Vec::with_capacity(1024);
     let mut buffer = [0_u8; 2048];
     let mut checked = 0;
@@ -331,7 +372,7 @@ async fn handshake(
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await
         .ok()?;
-    Some((upstream, request, header_end))
+    Some((host, upstream, request, header_end))
 }
 
 async fn refuse(client: &mut UnixStream, status: &str) {

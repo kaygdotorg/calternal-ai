@@ -8,8 +8,8 @@ in the container image.
 
 The container has `--network=none`. The bridge forwards only to the per-run host
 CONNECT proxy. The host proxy allows the exact `sends out:` hostnames, resolves
-them itself for every CONNECT, rejects unsafe IP ranges, and logs refused
-host names. The fake provider test redirects the checked numeric endpoint to a
+them itself for every CONNECT, rejects unsafe IP ranges, and logs refused hosts plus byte counts for opened
+tunnels. The fake provider test redirects the checked numeric endpoint to a
 local test server. There is no real Claude invocation or sign-in.
 
 Build the adapter and fake image on the dev VM, then run the fake integration
@@ -36,5 +36,7 @@ waits for its process family to exit. Podman removes the container artifacts
 afterward.
 
 The [real provider procedure](../../docs/dev-chat-preview.md#real-provider-configuration)
-builds the same adapter with the pinned Claude Code binary and runs one
-message with the Owner-approved image and read-only sign-in.
+builds the small adapter image. The wrapper installs the pinned Claude Code
+package into the run home on demand. The disposable bootstrap test
+`base_image_bootstraps_claude_without_sign_in` uses a quota-bounded tmpfs
+and makes no Claude turns.

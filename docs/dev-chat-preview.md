@@ -51,8 +51,9 @@ journalctl --user -u calternal-chat-preview
 
 ## Real provider configuration
 
-Build the adapter and pinned real image on the dev VM. The script prints the
-full local image ID. Use it in the operator drop-in.
+Build the small adapter image on the dev VM. It contains Node and the
+Calternal adapter. The plugin start script installs the pinned Claude Code
+package into the run home when the executable is absent.
 
 ```sh
 ~/bin/lock-shared nix develop -c npm ci
@@ -60,67 +61,46 @@ full local image ID. Use it in the operator drop-in.
 ~/bin/lock-shared nix develop -c plugins-v2/calternal-chat-claude-code/test/build-real-image.sh
 ```
 
-```sh
-systemctl --user edit calternal-chat-preview
-```
+The host supports an Owner-approved `sends out: the public web` declaration
+through its HTTPS CONNECT proxy. Explicit host lists still select exact
+hosts. The proxy checks all fresh DNS answers and dials a numeric address.
+The public policy permits 2 GiB per run across both transfer directions,
+8 simultaneous tunnels, 4,096 connections, a 10-second handshake,
+90 seconds of inactivity and 30 minutes per tunnel. It logs the destination
+and bytes in each direction. The proxy does not carry UDP.
 
-Set the full local image ID, the account and space UUIDs, the qualified
-program ID and the absolute single-file path in the drop-in.
+The Chat harness keeps its API-only declaration until run storage supports
+a quota-enforced persistent home and workspace. The dev VM uses ext4 and
+rootless Podman refused to mount a size-limited volume. The small adapter
+image requires a writable executable home and the public-web approval to
+bootstrap Claude Code. The setup and smoke for real persistent runs remain
+pending. The harness owns sign-in renewal inside its workspace.
 
-```ini
-[Service]
-Environment="CALTERNAL_REAL_RUN_IMAGE=<full-local-image-id>"
-Environment="CALTERNAL_RUN_SIGN_IN_ACCOUNT=<account-uuid>"
-Environment="CALTERNAL_RUN_SIGN_IN_SPACE=<space-uuid>"
-Environment="CALTERNAL_RUN_SIGN_IN_PROGRAM=calternal-chat-claude-code.calternal-provider-claude-code"
-Environment="CALTERNAL_RUN_SIGN_IN_FILE=/absolute/operator-managed/path/.credentials.json"
-```
+### Rootless networking and the microVM boundary
 
-Use a dedicated private credential file of at most 1 MiB containing only what
-the trusted adapter needs. The operator controls the file and its ancestor
-directories. The Owner approves the harness and the exact runner image
-using the [host approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations). The sandbox mounts the file read-only at its original
-basename and uses bounded temporary filesystems for writable run state. A mismatched
-account, space or program fails admission. Remove all five settings and
-restart to switch back to the fake. Approve the fake image again to run it.
-The image must already be present locally.
+On the dev VM, unprivileged `pasta:--no-map-gw` and
+`slirp4netns:allow_host_loopback=false` both completed a public HTTPS
+exchange and a public DNS exchange over UDP. Both reached a disposable
+listener on the VM's VPN interface. The slirp test also reached the LAN
+listener. Neither reached the loopback listener. Both used an empty
+effective capability set and no-new-privileges. Keep CONNECT on rootless
+Podman. Public UDP requires the next network backend.
 
-Egress stays at the exact plugin-declared name `api.anthropic.com` on port
-443 through the host CONNECT proxy. Valid undeclared hostnames and names
-with unsafe DNS answers are logged on rejection. The proxy leaves the
-encrypted request contents inside the tunnel.
+Give the microVM a guest-owned network namespace and a virtual interface.
+The host must enforce its rules on the guest interface before forwarding
+or NAT. Permit TCP and UDP to public destinations through the approved
+uplink. Refuse the host's own addresses and services, the host VPN and LAN
+routes, link-local addresses, and metadata endpoints. Apply these rules
+to the guest's outer packets. Traffic inside a tunnel that the guest built
+with its own identity stays inside that tunnel. Run the same listener
+tests and public UDP check before enabling a microVM network.
 
-Use a disposable host and Chromium passkey to prove one real turn. Set
-`HOST_BIN` to the built host if the binary is outside `target/debug`. Build
-the web bundle before running the smoke.
-
-```sh
-~/bin/lock-shared nix develop -c cargo build -p calternal-host
-~/bin/lock-shared nix develop -c npm run build -w apps/web
-CALTERNAL_REAL_RUN_IMAGE=<full-local-image-id> \
-  CALTERNAL_RUN_SIGN_IN_DIR=/absolute/private/sign-in-directory \
-  nix develop -c node apps/web/e2e/host-real-provider.mjs
-```
-
-### Probe sign-in expiry without network access
-
-The synthetic credential probe runs the pinned CLI in a network-disabled
-container. The proxy returns 403 for every CONNECT and reports host names
-only. This test uses a disposable login and makes no provider turns.
-
-```sh
-for mode in unexpired expired; do
-  podman run --rm --pull=never --network=none --read-only \
-    --env HOME=/tmp/calternal-expiry-probe --tmpfs /tmp:mode=1777,size=16m \
-    --volume "$PWD/plugins-v2/calternal-chat-claude-code/test/probe-oauth-host.mjs:/probe.mjs:ro" \
-    <full-local-image-id> node /probe.mjs "$mode"
-done
-```
-
-The 2.1.326 CLI tried `api.anthropic.com` with either credential. With the
-expired credential it also tried `platform.claude.com`. The run
-sandbox keeps its existing API-only allowlist. Until the host has a
-renewal policy, the operator must renew the sign-in outside the sandbox.
+A persistent Podman store needs a quota-enabled backing filesystem.
+Give each space, person, chat and plugin a separate home and work pair
+under the configured runs root. Assign a hard byte and inode quota to
+the pair before mounting it. The permanent chat and account erasure paths
+must stop the runs and remove the matching pair, including its sign-in
+and tools. The configured filesystem and erasure hooks are pending.
 
 ## Browser verification
 

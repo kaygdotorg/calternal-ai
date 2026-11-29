@@ -149,6 +149,52 @@ async fn private_dns_answer_is_refused_before_connect() {
 }
 
 #[tokio::test]
+async fn public_web_checks_every_fresh_answer_before_dialling() {
+    struct ChangedDns(AtomicUsize);
+
+    impl EgressResolver for ChangedDns {
+        fn resolve<'a>(&'a self, host: &'a str) -> BoxFuture<'a, std::io::Result<Vec<IpAddr>>> {
+            Box::pin(async move {
+                assert_eq!(host, "registry.example.");
+                let global = "93.184.216.34".parse().unwrap();
+                let private = ["10.2.0.3", "100.64.0.1", "fd00::1", "fe80::1", "127.0.0.1"];
+                let visit = self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(match private.get(visit) {
+                    Some(ip) => vec![global, ip.parse().unwrap()],
+                    None => vec![global],
+                })
+            })
+        }
+    }
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("proxy.sock");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let proxy = ConnectProxy::start(
+        &socket,
+        EgressPolicy::new(["the public web"]).unwrap(),
+        Arc::new(ChangedDns(AtomicUsize::new(0))),
+        Arc::new(RedirectDialer {
+            address: server.local_addr().unwrap(),
+            calls: calls.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+
+    for _ in 0..5 {
+        let (_, response) = request(&socket, "registry.example").await;
+        assert!(response.starts_with(b"HTTP/1.1 403"));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let (_client, response) = request(&socket, "registry.example").await;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    proxy.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn stalled_handshakes_have_a_ceiling_and_release_their_slots() {
     use std::{future::pending, time::Duration};
     use tokio::time::{sleep, timeout};
