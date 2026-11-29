@@ -1,4 +1,4 @@
-use super::Rights;
+use super::{PageEntry, Rights, RowEntry, presentation};
 use std::collections::BTreeMap;
 
 pub(super) use super::formulas::computed_order;
@@ -34,19 +34,6 @@ pub enum ItemForm {
     },
 }
 
-/// One checked component in a kind page.
-#[derive(Clone, Debug)]
-pub enum PageEntry {
-    /// The Markdown body.
-    Body,
-    /// The kind's property panel.
-    Properties,
-    /// The record list, optionally with named fields.
-    Records(Option<Vec<String>>),
-    /// One field placed on the page.
-    Field(String),
-}
-
 /// The compiled definition of one kind.
 #[derive(Clone, Debug)]
 pub struct Kind {
@@ -74,6 +61,8 @@ pub struct Kind {
     pub state: BTreeMap<String, Field>,
     /// Operations keyed by their route name.
     pub operations: BTreeMap<String, Operation>,
+    /// Per-person anchor key used exclusively for automatic read tracking.
+    pub read_position: Option<String>,
     /// The optional field that gives an item's deterministic uniqueness key.
     pub unique: Option<String>,
     /// Fields treated as one unit when the host merges concurrent edits.
@@ -89,9 +78,8 @@ pub struct Kind {
     /// Starting Markdown body name, or the literal none.
     pub template: Option<String>,
     /// Ordered fields drawn in a row.
-    pub row: Vec<String>,
+    pub row: Vec<RowEntry>,
     /// Ordered fields and components drawn on a page.
-    pub page: Vec<String>,
     /// Checked page components in the same order as page.
     pub compiled_page: Vec<PageEntry>,
     /// Ordered search fields.
@@ -143,6 +131,7 @@ pub(super) fn parse(
         records: BTreeMap::new(),
         state: BTreeMap::new(),
         operations: BTreeMap::new(),
+        read_position: None,
         unique: None,
         together: Vec::new(),
         checks: Vec::new(),
@@ -151,7 +140,6 @@ pub(super) fn parse(
         hidden,
         template: None,
         row: Vec::new(),
-        page: Vec::new(),
         compiled_page: Vec::new(),
         search: Vec::new(),
         protected: Vec::new(),
@@ -294,27 +282,13 @@ pub(super) fn parse(
                 lines::id(value, site)?;
                 kind.template = Some(value.into());
             }
-            "row" => kind.row = list(value, site)?,
-            "page" => {
-                for (part, position) in entry.line.parts(value)? {
-                    let part = lines::unquote(part, position)?;
-                    let component = match part.as_str() {
-                        "body" => PageEntry::Body,
-                        "properties" => PageEntry::Properties,
-                        "records" => PageEntry::Records(None),
-                        value => match value
-                            .strip_prefix("records(")
-                            .and_then(|x| x.strip_suffix(')'))
-                        {
-                            Some(fields) => {
-                                PageEntry::Records(Some(list(fields, position.after("records("))?))
-                            }
-                            None => PageEntry::Field(part.clone()),
-                        },
-                    };
-                    kind.page.push(part);
-                    kind.compiled_page.push(component);
-                }
+            "row" | "page" => {}
+            "read position" => {
+                let key = value
+                    .strip_prefix("state.")
+                    .ok_or_else(|| site.error("Bind read position to state.<key>"))?;
+                lines::field_name(key, site)?;
+                kind.read_position = Some(key.into());
             }
             "search" => kind.search = list(value, site)?,
             "protected" => kind.protected = list(value, site)?,
@@ -339,6 +313,28 @@ pub(super) fn parse(
                 .site
                 .error("Declare item as a required link to this kind."));
         }
+        if let Some(field) = entry.inputs.get("record")
+            && (!field.required
+                || !entry.inputs.contains_key("item")
+                || !matches!(&field.field_type, Some(FieldType::Link(link))
+                    if link.strip_suffix(" records") == Some(&kind.id)))
+        {
+            return Err(field
+                .site
+                .error("Declare record as a required record link beside its item input"));
+        }
+        for input in entry.inputs.values() {
+            if let Some(source) = &input.prefill
+                && (!entry.inputs.contains_key("item")
+                    || !kind.fields.get(source).is_some_and(|field| {
+                        field.result_type(&kind.fields).as_ref() == input.field_type.as_ref()
+                    }))
+            {
+                return Err(input
+                    .site
+                    .error("Prefill requires an item target and a field of the same type"));
+            }
+        }
         entry.verify(
             &kind.fields,
             &kind.state,
@@ -352,6 +348,23 @@ pub(super) fn parse(
             .error("List the operations for an operations-only kind"));
     }
     verify_fields(&mut kind, &entries, settings)?;
+    if let Some(entry) = entries.iter().find(|entry| entry.key == "read position")
+        && kind
+            .read_position
+            .as_ref()
+            .and_then(|key| kind.state.get(key))
+            .is_none_or(|field| field.field_type != Some(FieldType::Anchor))
+    {
+        return Err(entry
+            .site
+            .error("Read position requires a record anchor state key"));
+    }
+    if let Some(entry) = entries.iter().find(|entry| entry.key == "row") {
+        kind.row = presentation::row(&kind, entry)?;
+    }
+    kind.compiled_page =
+        presentation::page(&kind, entries.iter().find(|entry| entry.key == "page"))?;
+
     for entry in &entries {
         match entry.key {
             "lines" => kind.line_claim = Some(super::line_claims::parse(entry, &kind)?),
@@ -403,6 +416,11 @@ pub(super) fn fields(
         let field = field::declaration(entry.value, entry.site, entry.line)?;
         if let Some(expression) = &field.expression {
             super::formulas::formula_scope(expression, field.period.is_some(), false)?;
+        }
+        if field.prefill.is_some() {
+            return Err(field
+                .site
+                .error("Only a coded operation input can prefill from a target field"));
         }
         if field.period.is_some() && scope != "fields" {
             return Err(entry

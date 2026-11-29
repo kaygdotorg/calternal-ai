@@ -4,6 +4,7 @@ pub(crate) mod eval;
 pub(crate) mod functions;
 pub(crate) mod math;
 pub(crate) mod parse;
+mod result_type;
 
 pub use eval::{EvalContext, QueryRowContext, Row, evaluate, evaluate_bounded};
 pub use parse::parse_expression;
@@ -17,6 +18,24 @@ pub struct Expression {
 }
 
 impl Expression {
+    /// Return the proven result schema for a presentation expression, where static.
+    pub fn result_type(
+        &self,
+        field: impl Fn(&str) -> Option<crate::FieldType>,
+    ) -> Option<crate::FieldType> {
+        result_type::infer(&self.root, &field, &mut 4_096)
+    }
+
+    pub(crate) fn direct_field(&self) -> Option<&str> {
+        match &self.root.kind {
+            NodeKind::Name(name) => Some(name),
+            NodeKind::Member(base, name) if matches!(&base.kind, NodeKind::Name(scope) if scope == "this") => {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
     /// Return whether the formula can be evaluated with only stored or
     /// computed row fields and a clock. The caller supplies the available
     /// field names and must also check every computed formula it evaluates.
