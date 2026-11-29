@@ -1,6 +1,26 @@
 //! Test the real harness with the fake provider image.
 use super::*;
 
+async fn approve(f: &Fixture, plugin: &str) {
+    let review = f
+        .call(
+            f.owner.into(),
+            "s.plugins.inspect",
+            json!({"plugin":plugin}),
+            None,
+        )
+        .await
+        .unwrap();
+    f.call(
+        f.owner.into(),
+        "s.plugins.apply",
+        json!({"plugin":plugin,"approval":review["approval"]}),
+        None,
+    )
+    .await
+    .unwrap();
+}
+
 static PODMAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
@@ -18,11 +38,10 @@ async fn selected_harness_replies_once_and_enforces_actor_scope_and_egress() {
     let _containers = podman_guard::PodmanGuard::new(&root);
     let backend = Arc::new(PodmanBackend::new("podman", &root, &image));
     f.host.clone().with_podman_runs(backend, image);
-    for plugin in ["calternal-chat", "calternal-chat-claude-code"] {
-        f.install(checkout().join("plugins-v2").join(plugin))
-            .await
-            .unwrap();
-    }
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
+    approve(&f, "calternal-chat-claude-code").await;
     let item = f.chat().await;
     let other_item = f.chat().await;
     let send = |item: Value, text: &str, key: &str| {
@@ -207,18 +226,6 @@ async fn sandbox_callbacks_keep_scope_and_target_removal_stops_the_run() {
         return;
     };
     let _serial = PODMAN.lock().await;
-    let f = Fixture::new().await;
-    let root = f._root.path().join("runs");
-    let _containers = podman_guard::PodmanGuard::new(&root);
-    f.host
-        .clone()
-        .with_podman_runs(Arc::new(PodmanBackend::new("podman", &root, &image)), image);
-    f.install(checkout().join("plugins-v2/calternal-chat"))
-        .await
-        .unwrap();
-    f.install(checkout().join("plugins-v2/calternal-chat-claude-code"))
-        .await
-        .unwrap();
     let harness = tempfile::tempdir().unwrap();
     let path = harness.path();
     for directory in ["kinds", "programs"] {
@@ -299,7 +306,17 @@ await input.next();
 "#,
     )
     .unwrap();
-    f.install(path.to_owned()).await.unwrap();
+    let f = Fixture::with_extra_source(Some(("scope-check".into(), path.to_owned()))).await;
+    let root = f._root.path().join("runs");
+    let _containers = podman_guard::PodmanGuard::new(&root);
+    f.host
+        .clone()
+        .with_podman_runs(Arc::new(PodmanBackend::new("podman", &root, &image)), image);
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
+    approve(&f, "calternal-chat-claude-code").await;
+    approve(&f, "scope-check").await;
     let item = f.chat().await;
     let other = f.chat().await;
     let actor = Actor::account(f.owner);

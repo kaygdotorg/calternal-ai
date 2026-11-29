@@ -28,7 +28,7 @@ async fn main() -> CliResult<()> {
         return dev::serve(Path::new(root), Path::new(web), sources, port).await;
     }
     let [command, root, origin, rest @ ..] = args.as_slice() else {
-        return Err("usage: calternal-host serve ROOT ORIGIN ADDRESS | install ROOT ORIGIN OWNER SPACE DIRECTORY [--official]".into());
+        return Err("usage: calternal-host serve ROOT ORIGIN ADDRESS [BUNDLES...] | install ROOT ORIGIN OWNER SPACE DIRECTORY [--official]".into());
     };
     let root = PathBuf::from(root);
     let mut config = AuthConfig::new(origin)?;
@@ -37,7 +37,8 @@ async fn main() -> CliResult<()> {
     }
     let (host, _) = open_host(root.clone(), &config).await?;
     match (command.as_str(), rest) {
-        ("serve", [address]) => {
+        ("serve", [address, bundles @ ..]) => {
+            let host = host.with_plugin_sources(plugin_sources(bundles)?);
             let (host, _engine) = attach_runs(host, &root).await?;
             let app = calternal_host::browser::router(host, config);
             axum::serve(
@@ -64,6 +65,21 @@ async fn main() -> CliResult<()> {
         _ => return Err("invalid command or arguments".into()),
     }
     Ok(())
+}
+
+fn plugin_sources(bundles: &[String]) -> CliResult<Vec<(String, PathBuf)>> {
+    bundles
+        .iter()
+        .map(|bundle| {
+            let path = PathBuf::from(bundle);
+            let id = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("Use a plugin directory named after its ID.")?
+                .to_owned();
+            Ok::<_, Box<dyn std::error::Error>>((id, path))
+        })
+        .collect()
 }
 
 async fn open_host(root: PathBuf, config: &AuthConfig) -> CliResult<(Host, Auth)> {
@@ -121,8 +137,7 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
             let image = image
                 .into_string()
                 .map_err(|_| "Invalid real run image ID.")?;
-            let hex = image.strip_prefix("sha256:").unwrap_or(&image);
-            if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if !full_image_id(&image) {
                 return Err("Real run images must use a full local image ID.".into());
             }
             let account = account
@@ -152,6 +167,20 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
             );
         }
     };
+    let image = if sign_in.is_some() {
+        image
+    } else {
+        let output = tokio::process::Command::new("podman")
+            .args(["image", "inspect", "--format", "{{.Id}}", &image])
+            .output()
+            .await?;
+        let id = String::from_utf8(output.stdout)?;
+        let id = id.trim();
+        if !output.status.success() || !full_image_id(id) {
+            return Err("The configured run image must be installed locally.".into());
+        }
+        id.to_owned()
+    };
     let root = root.join("runs");
     let lock_root = root.clone();
     let lock = tokio::task::spawn_blocking(move || calternal_fsio::DataLock::acquire(&lock_root))
@@ -177,4 +206,9 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
             _lock: lock,
         }),
     ))
+}
+
+fn full_image_id(image: &str) -> bool {
+    let hex = image.strip_prefix("sha256:").unwrap_or(image);
+    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

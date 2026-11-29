@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use session::Session;
 use space::Space;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -69,7 +69,8 @@ pub struct Host {
     retention_ms: i64,
     spaces: Mutex<HashMap<SpaceId, Slot>>,
     workers: Option<WorkerRuntime>,
-    development_plugins: Vec<(String, PathBuf)>,
+    plugin_sources: Vec<(String, PathBuf)>,
+    seed_development_plugins: bool,
     runs: Mutex<Option<Arc<calternal_machine::run_service::RunService>>>,
     sessions: session::Registry,
     live_accounts: live::Accounts,
@@ -88,7 +89,8 @@ impl Host {
             retention_ms: i64::from(retention_days) * 86_400_000,
             spaces: Mutex::default(),
             workers: None,
-            development_plugins: Vec::new(),
+            plugin_sources: Vec::new(),
+            seed_development_plugins: false,
             runs: Mutex::default(),
             sessions: session::Registry::default(),
             live_accounts: live::Accounts::default(),
@@ -114,22 +116,22 @@ impl Host {
         mut self,
         plugins: impl IntoIterator<Item = (String, PathBuf)>,
     ) -> Self {
-        self.development_plugins.extend(plugins);
-        self
+        self.seed_development_plugins = true;
+        self.with_plugin_sources(plugins)
     }
 
     fn ensure_development_plugins(&self, owner: AccountId, id: SpaceId) -> Result<()> {
         let actor = Actor::account(owner);
         let missing = self.with_space(&actor, id, |space| {
             Ok(self
-                .development_plugins
+                .plugin_sources
                 .iter()
-                .filter(|(plugin, _)| !space.plugins.contains_key(plugin))
+                .filter(|(plugin, _)| !space.plugins.contains_key(plugin.as_str()))
                 .collect::<Vec<_>>())
         })?;
         let mut result = Ok(());
         for (plugin, directory) in missing {
-            if let Err(error) = self.install_local(owner, id, directory, true)
+            if let Err(error) = self.install_from_operator(owner, id, directory, true, true)
                 && (error.code != calternal_types::ErrorCode::Conflict
                     || !self
                         .with_space(&actor, id, |space| Ok(space.plugins.contains_key(plugin)))?)
@@ -183,6 +185,7 @@ impl Host {
 
     /// Install a trusted local plugin bundle for the space's owner. The
     /// operator supplies the source directory and whether it is official.
+    /// Bundles with programs or outbound destinations require Owner approval.
     /// Costs one bounded bundle read plus durable publication. Called on a
     /// blocking thread, or from the host binary's local operator command.
     pub fn install_local(
@@ -192,19 +195,54 @@ impl Host {
         directory: &Path,
         official: bool,
     ) -> Result<()> {
+        self.install_from_operator(owner, id, directory, official, false)
+    }
+
+    fn install_from_operator(
+        &self,
+        owner: AccountId,
+        id: SpaceId,
+        directory: &Path,
+        official: bool,
+        seed: bool,
+    ) -> Result<()> {
         let actor = Actor::account(owner);
-        let processes = self.with_space(&actor, id, |space| Ok(space.worker_processes.clone()))?;
         let files = installation::bundle(directory)?;
-        let registration = match (self.workers.as_ref(), files.get("operations.ts")) {
+        let (candidate, processes) = self.with_space(&actor, id, |space| {
+            Ok((
+                space.candidate(&files, official, None)?,
+                space.worker_processes.clone(),
+            ))
+        })?;
+        if installation::requires_approval(&candidate.manifest) {
+            return if seed {
+                Ok(())
+            } else {
+                Err(Error::forbidden(
+                    "The space Owner must review and approve this plugin.",
+                ))
+            };
+        }
+        let registration = self.probe_plugin(&files, processes)?;
+        self.with_space(&actor, id, |space| {
+            let candidate = space.candidate(&files, official, None)?;
+            let digest = space.bundle_digest(&files);
+            space.install_candidate(files, candidate, digest, registration, None)
+        })
+    }
+
+    fn probe_plugin(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+        processes: Arc<tokio::sync::Semaphore>,
+    ) -> Result<Option<calternal_plugin_host::operations::Registrations>> {
+        match (self.workers.as_ref(), files.get("operations.ts")) {
             (Some(runtime), Some(source)) => {
                 let snapshot = WorkerRuntime::snapshot(source)?;
-                Some(block_on(runtime.probe(snapshot.path(), processes))??)
+                Ok(Some(block_on(runtime.probe(snapshot.path(), processes))??))
             }
-            _ => None,
-        };
-        self.with_space(&actor, id, |space| {
-            space.install(files, official, registration)
-        })
+            _ => Ok(None),
+        }
     }
 
     /// Execute a verified in-process call. A worker adapter supplies its

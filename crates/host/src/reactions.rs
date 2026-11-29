@@ -103,6 +103,7 @@ impl Host {
         let ancestry = chain.plugins.clone();
         let session = chain.session.clone();
         let run = chain.run;
+        let reply_written = chain.reply_written.clone();
         let (result, batch) = tokio::task::spawn_blocking(move || {
             host.with_space_slot(&who, space, |storage, slot| {
                 let _admission = host.admit_session_blocking(session.as_ref())?;
@@ -111,6 +112,15 @@ impl Host {
                     storage.observe_write(&who, call, &ancestry, slot)?;
                 if disposition == Disposition::Committed {
                     storage.live.notify(None);
+                }
+                if disposition != Disposition::Previewed
+                    && let Some(written) = reply_written
+                    && result["changes"].as_array().is_some_and(|changes| {
+                        changes.iter().any(|change| change["link"].is_string())
+                    })
+                {
+                    // Only the host's append receipt has a record link.
+                    written.store(true, std::sync::atomic::Ordering::Release);
                 }
                 Ok((result, batch))
             })

@@ -207,7 +207,7 @@ async fn call(State(host): State<Arc<Host>>, Path(space): Path<String>, req: Req
 async fn session_payload(host: &Arc<Host>, account: AccountId) -> Result<Value, Failure> {
     let (name, space) = personal_space(host, account).await?;
     let mut payload = json!({"session":{"account":account,"name":name,"space":space}});
-    if !host.development_plugins.is_empty() {
+    if host.seed_development_plugins {
         let host = host.clone();
         let seeded =
             tokio::task::spawn_blocking(move || host.ensure_development_plugins(account, space))
@@ -367,7 +367,7 @@ async fn setup_finish(State(browser): State<Browser>, req: Request) -> Reply {
         .finish_http_setup(&ceremony, credential, &device)
         .await
         .map_err(auth_error)?;
-    if !browser.host.development_plugins.is_empty()
+    if browser.host.seed_development_plugins
         && let Err(error) = tokio::fs::remove_file(browser.host.root.join("first-owner-code")).await
         && error.kind() != std::io::ErrorKind::NotFound
     {

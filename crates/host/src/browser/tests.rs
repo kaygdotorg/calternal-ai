@@ -148,6 +148,21 @@ async fn development_status_backfills_missing_bundles_and_preserves_existing_ite
             },
         )
     };
+    let plugin = "calternal-chat-claude-code";
+    let review = call(
+        browser.host.clone(),
+        "s.plugins.inspect",
+        json!({"plugin":plugin}),
+    )
+    .await
+    .unwrap();
+    call(
+        browser.host.clone(),
+        "s.plugins.apply",
+        json!({"plugin":plugin,"approval":review["approval"]}),
+    )
+    .await
+    .unwrap();
     let created = call(
         browser.host.clone(),
         "s.write",

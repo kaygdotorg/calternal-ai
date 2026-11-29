@@ -2,7 +2,7 @@
 mod decoder;
 
 use self::decoder::{Action, Decoder};
-use super::{Run, RunScopeGrant};
+use super::{Run, RunScopeGrant, log::Replies};
 use crate::{Call, Host, worker_calls::Chain};
 use calternal_machine::{
     protocol::{ExitInfo, Stream},
@@ -13,7 +13,10 @@ use calternal_types::{Actor, Error, MAX_FRAME_BYTES, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -66,9 +69,14 @@ async fn monitor_stream(
 ) {
     let mut decoder = Decoder::new(reply_call.is_some());
     let mut sequence = 0;
+    let mut replies = Replies {
+        expected: reply_call.is_some(),
+        stored: 0,
+        failed: 0,
+    };
     while let Some(event) = events.recv().await {
-        if let RunEventKind::Exit(_) = event.event {
-            run.finish(event);
+        if let RunEventKind::Exit(exit) = event.event {
+            run.finish(event.sequence, exit, replies);
             return;
         }
         if let RunEventKind::Data {
@@ -99,6 +107,7 @@ async fn monitor_stream(
                             request.call,
                             request.input,
                             format!("callback-{id}"),
+                            None,
                         )
                         .await;
                         if run.admit_callback().is_ok()
@@ -112,7 +121,11 @@ async fn monitor_stream(
                     }
                     Action::Reply { turn, text } => {
                         if let Some(call) = reply_call.as_deref() {
-                            append_reply(&host, &run, call, turn, text).await;
+                            if append_reply(&host, &run, call, turn, text).await {
+                                replies.stored += 1;
+                            } else {
+                                replies.failed += 1;
+                            }
                         }
                     }
                 }
@@ -122,10 +135,7 @@ async fn monitor_stream(
         run.publish(event);
     }
     drop(events);
-    run.finish(RunEvent {
-        sequence: sequence + 1,
-        event: RunEventKind::Exit(exit.await),
-    });
+    run.finish(sequence + 1, exit.await, replies);
 }
 
 fn encode_callback(id: u64, result: Result<Value>) -> Option<Vec<u8>> {
@@ -161,10 +171,11 @@ fn encode_callback(id: u64, result: Result<Value>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: String) {
+async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: String) -> bool {
     let text: Arc<str> = text.into();
     let item = run.grant.item;
     let key = format!("reply-{turn}");
+    let written = Arc::new(AtomicBool::new(false));
     // The slot owner may still be processing the original invocation.
     // Retry with the same key so the reply can be published only once.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
@@ -175,7 +186,19 @@ async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: 
         else {
             break;
         };
-        match dispatch(host, run, call.to_owned(), input, key.clone()).await {
+        let result = dispatch(
+            host,
+            run,
+            call.to_owned(),
+            input,
+            key.clone(),
+            Some(written.clone()),
+        )
+        .await;
+        if written.load(Ordering::Acquire) {
+            return true;
+        }
+        match result {
             Err(error)
                 if error.code == calternal_types::ErrorCode::RetryAfter
                     && tokio::time::Instant::now() < deadline =>
@@ -189,6 +212,7 @@ async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: 
             Ok(_) => break,
         }
     }
+    false
 }
 
 async fn dispatch(
@@ -197,11 +221,14 @@ async fn dispatch(
     call: String,
     input: Value,
     key: String,
+    reply_written: Option<Arc<AtomicBool>>,
 ) -> Result<Value> {
     let RunScopeGrant { id, space, .. } = run.grant;
     let plugin = crate::identity(&run.actor).0;
     let mut chain = Chain::default();
     chain.run = Some(run.grant);
+    let track_write = reply_written.is_some();
+    chain.reply_written = reply_written;
     run.admit_callback()?;
     let dispatch = host.clone().dispatch(
         Actor::run(run.actor.account, plugin, id),
@@ -214,6 +241,11 @@ async fn dispatch(
         },
         chain,
     );
+    if track_write {
+        // Await a reply dispatch that may have reached publication. The run
+        // fence still checks cancellation inside the storage lock.
+        return dispatch.await;
+    }
     tokio::select! {
         biased;
         _ = run.wait_cancelled() => Err(Error::not_found("Run has stopped.")),
@@ -227,6 +259,75 @@ mod tests {
     use calternal_types::{AccountId, SpaceId};
     use tokio::sync::{broadcast, mpsc, watch};
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn a_rejected_reply_still_publishes_a_terminal_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().to_owned();
+        let host = tokio::task::spawn_blocking(move || {
+            let auth = calternal_auth::Auth::open(
+                &path.join("auth"),
+                calternal_auth::AuthConfig::new("http://localhost").unwrap(),
+            )
+            .unwrap();
+            Arc::new(Host::new(path, auth, 7).unwrap())
+        })
+        .await
+        .unwrap();
+        let grant = RunScopeGrant {
+            id: Uuid::now_v7(),
+            space: SpaceId::new(),
+            item: Uuid::now_v7(),
+        };
+        let run = Arc::new(Run {
+            grant,
+            actor: Actor::plugin(AccountId::new(), "test"),
+            target_kind: "test.kind".into(),
+            cancelled: watch::channel(false).0,
+            log: Default::default(),
+            notify: broadcast::channel(1).0,
+            stopped: Default::default(),
+            sends: Default::default(),
+        });
+        let (sender, events) = mpsc::channel(2);
+        sender
+            .try_send(RunEvent {
+                sequence: 1,
+                event: RunEventKind::Data {
+                    stream: Stream::Stdout,
+                    bytes: br#"{"event":{"type":"text_delta","text":"Unsaved"}}
+{"event":{"type":"done","outcome":"done"}}
+"#
+                    .to_vec(),
+                },
+            })
+            .unwrap();
+        let exit = ExitInfo {
+            code: Some(0),
+            ..ExitInfo::default()
+        };
+        sender
+            .try_send(RunEvent {
+                sequence: 2,
+                event: RunEventKind::Exit(exit.clone()),
+            })
+            .unwrap();
+        monitor_stream(
+            Arc::downgrade(&host),
+            run.clone(),
+            events,
+            std::future::ready(exit),
+            Some("test.kind.reply".into()),
+        )
+        .await;
+        let batch = serde_json::to_value(run.log.after(grant.id, Some(0)).unwrap()).unwrap();
+        assert_eq!(batch["stopped"], true);
+        assert_eq!(batch["terminal"]["code"], 0);
+        assert_eq!(
+            batch["terminal"]["replies"],
+            json!({"expected":true,"stored":0,"failed":1})
+        );
+    }
 
     #[tokio::test]
     async fn full_output_channel_preserves_the_watched_exit() {
@@ -280,5 +381,10 @@ mod tests {
         assert_eq!(batch["offset"], 2);
         assert_eq!(batch["stopped"], true);
         assert_eq!(batch["chunks"][1]["signal"], 9);
+        assert_eq!(batch["terminal"]["signal"], 9);
+        assert_eq!(batch["terminal"]["replies"]["expected"], false);
+        let replay = serde_json::to_value(run.log.after(grant.id, Some(2)).unwrap()).unwrap();
+        assert_eq!(replay["terminal"], batch["terminal"]);
+        assert_eq!(replay["chunks"], json!([]));
     }
 }

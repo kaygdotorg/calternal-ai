@@ -5,9 +5,13 @@
 //! container, streams ordered output, checks actor identity on input, and asks
 //! the host authority callback before stopping a run.
 mod directory;
+mod monitor;
+use monitor::monitor_run;
 mod program;
 pub use program::{ProgramBinding, RunScope};
 
+#[cfg(test)]
+use crate::sandbox::OutputEvent;
 use directory::RunDirectory;
 
 use crate::{
@@ -17,8 +21,7 @@ use crate::{
     },
     protocol::{ExitInfo, HarnessSandbox, Limits, ProviderLoginScope, SandboxSpec, Stream},
     sandbox::{
-        BoxFuture, ExecRequest, OUTPUT_CHANNEL, OutputEvent, Sandbox, SandboxError,
-        podman::PodmanBackend,
+        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError, podman::PodmanBackend,
     },
 };
 use calternal_types::{Actor, MAX_FRAME_BYTES, SpaceId};
@@ -236,6 +239,11 @@ async fn cleanup_proxy(id: Uuid, proxy: ConnectProxy) {
 }
 
 impl RunService {
+    /// Return the operator's image reference shared by all runs of this service.
+    pub fn image(&self) -> &str {
+        &self.inner.image
+    }
+
     /// Use the system resolver and numeric-address TCP dialer for host egress.
     pub fn new(
         backend: Arc<PodmanBackend>,
@@ -527,78 +535,6 @@ impl RunService {
         match tokio::time::timeout(TERMINATE_LIMIT, state.resources.sandbox.terminate()).await {
             Ok(result) => result.map_err(RunError::Sandbox),
             Err(_) => Err(RunError::StopTimeout),
-        }
-    }
-}
-
-async fn monitor_run(
-    run_id: Uuid,
-    mut events: mpsc::Receiver<OutputEvent>,
-    log: mpsc::Sender<RunEvent>,
-    exit: watch::Sender<Option<ExitInfo>>,
-    resources: Arc<RunResources>,
-    service: std::sync::Weak<RunServiceInner>,
-    mut stopping: watch::Receiver<bool>,
-) {
-    let mut sequence = 0_u64;
-    let mut log_open = true;
-    let info = loop {
-        match events.recv().await {
-            Some(OutputEvent::Exit(info)) => break info,
-            Some(OutputEvent::Data(stream, bytes)) if log_open => {
-                let event = RunEvent {
-                    sequence: sequence + 1,
-                    event: RunEventKind::Data { stream, bytes },
-                };
-                log_open = send_run_event(&log, &mut stopping, event).await;
-                if log_open {
-                    sequence += 1;
-                }
-            }
-            Some(OutputEvent::Data(..)) => {}
-            None => {
-                break ExitInfo {
-                    error: Some("sandbox output ended without an exit event".into()),
-                    ..ExitInfo::default()
-                };
-            }
-        }
-    };
-    if !matches!(
-        tokio::time::timeout(TERMINATE_LIMIT, resources.sandbox.terminate()).await,
-        Ok(Ok(()))
-    ) {
-        eprintln!("harness run {run_id} process cleanup failed");
-    }
-    exit.send_replace(Some(info.clone()));
-    if let Some(service) = service.upgrade() {
-        service.runs.write().await.remove(&run_id);
-    }
-    let terminal = RunEvent {
-        sequence: sequence + 1,
-        event: RunEventKind::Exit(info),
-    };
-    if *stopping.borrow() {
-        let _ = log.try_send(terminal);
-    } else if log_open {
-        let _ = send_run_event(&log, &mut stopping, terminal).await;
-    }
-    resources.cleanup(run_id).await;
-}
-
-async fn send_run_event(
-    log: &mpsc::Sender<RunEvent>,
-    stopping: &mut watch::Receiver<bool>,
-    event: RunEvent,
-) -> bool {
-    if *stopping.borrow() {
-        return false;
-    }
-    tokio::select! {
-        result = log.send(event) => result.is_ok(),
-        changed = stopping.changed() => {
-            let _ = changed;
-            false
         }
     }
 }

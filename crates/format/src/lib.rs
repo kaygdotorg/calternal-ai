@@ -23,6 +23,7 @@ pub use definition::{
     LineClaim, LineForm, Manifest, PageEntry, Plugin, PluginFile, Program, ReadAudience, Refusal,
     RefusalCall, RefusalMatch, Rights, ShareSource, Sidebar, SidebarEntry, SidebarExtension, Slot,
     Sort, Source, Total, evaluate_refusals, parse_agent_rules, parse_plugin,
+    same_program_update_surface,
 };
 pub use expr::{
     EvalContext, Expression, QueryRowContext, Row, evaluate, evaluate_bounded, parse_expression,

@@ -26,7 +26,7 @@ mod secondary;
 
 pub use collection::{Collection, CollectionView, ShareSource, Sort, Source, Total};
 pub use kind::{Editability, ItemForm, Kind, PageEntry};
-pub use manifest::{Manifest, Program, Refusal};
+pub use manifest::{Manifest, Program, Refusal, same_program_update_surface};
 pub use places::{ComposerBindings, Fill, FillBinding, Slot};
 pub use secondary::{AgentRule, AgentRules, Sidebar, SidebarEntry, parse_agent_rules};
 
