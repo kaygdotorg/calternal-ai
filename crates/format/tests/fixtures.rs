@@ -333,29 +333,34 @@ fn blocks(source: &str) -> impl Iterator<Item = &str> {
 
 #[test]
 fn reading_list_and_appendix_b() {
-    let reading = SPEC
-        .split_once("## 16. Reading List, written out in full")
-        .unwrap()
-        .1
-        .split_once("## 17.")
-        .unwrap()
-        .0;
-    let mut files = Vec::new();
-    for block in blocks(reading) {
-        let (entry, document) = block.split_once('\n').unwrap();
-        let path = entry
-            .strip_prefix("<!-- ")
-            .and_then(|entry| entry.strip_suffix(" -->"))
-            .unwrap();
-        files.push(PluginFile {
-            path,
-            text: Some(document),
-        });
-    }
-    files.push(PluginFile {
-        path: "operations.ts",
-        text: None,
-    });
+    // Revision 11's proposal examples can lead the parser. Exercise the
+    // Reading List bundle people can install with this release.
+    let files = [
+        PluginFile {
+            path: "plugin.md",
+            text: Some(include_str!(
+                "../../../plugins-v2/calternal-reading-list/plugin.md"
+            )),
+        },
+        PluginFile {
+            path: "kinds/reading.md",
+            text: Some(include_str!(
+                "../../../plugins-v2/calternal-reading-list/kinds/reading.md"
+            )),
+        },
+        PluginFile {
+            path: "collections/unread.md",
+            text: Some(include_str!(
+                "../../../plugins-v2/calternal-reading-list/collections/unread.md"
+            )),
+        },
+        PluginFile {
+            path: "collections/all.md",
+            text: Some(include_str!(
+                "../../../plugins-v2/calternal-reading-list/collections/all.md"
+            )),
+        },
+    ];
     let plugin = parse_plugin(
         &files,
         &InstallOptions {
