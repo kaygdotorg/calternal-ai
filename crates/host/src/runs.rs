@@ -1,18 +1,20 @@
 //! Lifecycle and authority for session-scoped harness programs.
 mod log;
 mod output;
+mod send;
+pub(crate) mod recovery;
 
 #[cfg(test)]
 mod tests;
 
-use crate::{Call, Host, decode, internal, space::Receipt};
+use crate::{Call, Host, decode, internal};
 use calternal_machine::{
     run_service::{
         ProgramBinding, RunAuthorizer, RunError, RunEvent, RunScope, RunService, StartRun,
     },
     sandbox::{BoxFuture, podman::PodmanBackend},
 };
-use calternal_types::{Actor, Error, ErrorCode, MAX_FRAME_BYTES, Result, SpaceId, Via};
+use calternal_types::{Actor, Error, ErrorCode, Result, SpaceId, Via};
 use log::Log;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,7 +29,6 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
 use uuid::Uuid;
 
 const MAX_RUNS_PER_SPACE: usize = 32;
-const MAX_SEND_RECEIPTS: usize = 128;
 
 pub(crate) use log::Batch as LogBatch;
 
@@ -201,13 +202,6 @@ struct StartInput {
     program: String,
     scope: String,
     targets: Vec<Uuid>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendInput {
-    id: Uuid,
-    input: Value,
 }
 
 #[derive(Deserialize)]
@@ -414,7 +408,7 @@ impl Host {
                     ));
                 }
                 storage.permits(&publish.actor, kind, false)?;
-                save_start(storage, &receipt, &stored)?;
+                recovery::save_start(storage, &publish, &receipt, &stored)?;
                 storage.runs.entries.push_back(publish);
                 Ok(())
             })
@@ -443,68 +437,6 @@ impl Host {
         });
         tokio::spawn(output::monitor(Arc::downgrade(&self), run, handle, reply));
         Ok(result)
-    }
-
-    pub(crate) async fn run_send(
-        self: Arc<Self>,
-        actor: Actor,
-        space: SpaceId,
-        input: Value,
-        key: Option<String>,
-        installation: Option<crate::Session>,
-    ) -> Result<Value> {
-        let (input, digest) = tokio::task::spawn_blocking(move || {
-            let input: SendInput = decode(input)?;
-            let digest = blake3::hash(&encode_run_input(&input.input)?);
-            Ok::<_, Error>((input, digest))
-        })
-        .await
-        .map_err(internal)??;
-        let run = self
-            .find_run(actor.clone(), space, input.id)
-            .await
-            .map_err(|error| {
-                if error.code == ErrorCode::NotFound {
-                    Error::forbidden("The caller cannot send to this run.")
-                } else {
-                    error
-                }
-            })?;
-        if run.actor.account != actor.account || (actor.via.is_some() && actor != run.actor) {
-            return Err(Error::forbidden(
-                "Only the starting person may send to this run.",
-            ));
-        }
-        let mut sends = run.sends.lock().await;
-        if let Some(previous) = key.as_ref().and_then(|key| sends.get(key)) {
-            return if previous == &digest {
-                Ok(json!({"status":"queued"}))
-            } else {
-                Err(Error::request_reused())
-            };
-        }
-        run.admit_callback()?;
-        if key.is_some() && sends.len() >= MAX_SEND_RECEIPTS {
-            return Err(Error::unavailable("This run has too many input receipts."));
-        }
-        let value = output::resolve_prompt(&self, &run, input.input).await?;
-        let bytes = tokio::task::spawn_blocking(move || {
-            let mut bytes = encode_run_input(&value)?;
-            bytes.push(b'\n');
-            Ok::<_, Error>(bytes)
-        })
-        .await
-        .map_err(internal)??;
-        let _admission = self.admit_session(installation.as_ref()).await?;
-        run.admit_callback()?;
-        self.run_service()?
-            .send_input(input.id, &run.actor, bytes)
-            .await
-            .map_err(run_error)?;
-        if let Some(key) = key {
-            sends.insert(key, digest);
-        }
-        Ok(json!({"status":"queued"}))
     }
 
     pub(crate) async fn run_stop(
@@ -541,10 +473,15 @@ impl Host {
         id: Uuid,
         offset: Option<u64>,
     ) -> Result<LogBatch> {
-        let run = self.find_run(actor, space, id).await?;
-        tokio::task::spawn_blocking(move || run.log.after(id, offset))
-            .await
-            .map_err(internal)?
+        self.run_storage(actor.clone(), space, move |storage| {
+            if let Ok(run) = storage.runs.find(id) {
+                storage.permits(&actor, &storage.row(run.grant.item)?.head.kind, false)?;
+                return run.log.after(id, offset);
+            }
+            let outcome = recovery::outcome(storage, &actor, id)?
+                .ok_or_else(|| Error::not_found("Run was not found."))?;
+            Ok(LogBatch::stored_exit(id, offset, outcome))
+        }).await
     }
 
     fn run_service(&self) -> Result<Arc<RunService>> {
@@ -594,16 +531,6 @@ impl Host {
     }
 }
 
-fn encode_run_input(value: &Value) -> Result<Vec<u8>> {
-    calternal_plugin_host::bounded_json(value, MAX_FRAME_BYTES)
-        .map_err(|_| run_error(RunError::InputTooLarge))
-}
-
-fn save_start(storage: &mut crate::space::Space, receipt: &Receipt, result: &Value) -> Result<()> {
-    let tx = storage.db.transaction().map_err(internal)?;
-    receipt.store(&tx, result, calternal_types::now_ms())?;
-    tx.commit().map_err(internal)
-}
 
 fn run_error(error: RunError) -> Error {
     match error {

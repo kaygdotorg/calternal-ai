@@ -6,7 +6,7 @@ use crate::declarations::Plugin;
 use crate::records::Record;
 use crate::space::{Row, Space};
 use crate::worker_calls::Chain;
-use crate::{Host, identity, internal};
+use crate::{identity, internal};
 use calternal_format::Source;
 use calternal_types::{Actor, Error, ErrorCode, InstallationId, Result, Via};
 use serde::{Deserialize, Serialize};
@@ -223,6 +223,25 @@ impl Observations {
             None => Ok(true),
             Some(id) => crate::query::contains(space, &viewer, space.collection(id)?, row, records),
         }
+    }
+}
+
+impl Space {
+    /// Publish exact deliveries through either host call entry point.
+    pub(crate) fn write_observed(
+        &mut self,
+        actor: &Actor,
+        call: crate::Call,
+        chain: &Chain,
+    ) -> Result<(crate::write::Written, bool)> {
+        let write = self.prepare_write(actor, call)?;
+        let observations = Observations::new(self, actor, chain);
+        let observed = observations.is_some();
+        let written = crate::write::write(self, actor, write, observations)?;
+        if written.disposition == crate::write::Disposition::Committed {
+            self.live.notify(None);
+        }
+        Ok((written, observed))
     }
 }
 

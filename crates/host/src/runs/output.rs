@@ -67,7 +67,8 @@ async fn monitor_stream(
     let mut decoder = Decoder::new(reply_call.is_some());
     let mut sequence = 0;
     while let Some(event) = events.recv().await {
-        if let RunEventKind::Exit(_) = event.event {
+        if let RunEventKind::Exit(outcome) = &event.event {
+            save_exit(&host, &run, outcome.clone()).await;
             run.finish(event);
             return;
         }
@@ -122,10 +123,20 @@ async fn monitor_stream(
         run.publish(event);
     }
     drop(events);
+    let outcome = exit.await;
+    save_exit(&host, &run, outcome.clone()).await;
     run.finish(RunEvent {
         sequence: sequence + 1,
-        event: RunEventKind::Exit(exit.await),
+        event: RunEventKind::Exit(outcome),
     });
+}
+
+async fn save_exit(host: &Weak<Host>, run: &Run, outcome: ExitInfo) {
+    if let Some(host) = host.upgrade()
+        && let Err(error) = super::recovery::finish(&host, run, outcome).await
+    {
+        internal(error);
+    }
 }
 
 fn encode_callback(id: u64, result: Result<Value>) -> Option<Vec<u8>> {

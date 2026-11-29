@@ -55,11 +55,9 @@ impl Host {
                 .await;
                 let Ok((next, due)) = result else { return };
                 cursor = next;
-                if host.workers.is_some() {
-                    for (space, account) in due {
-                        if let Err(error) = host.drain_observations(space, account).await {
-                            internal(error);
-                        }
+                for (space, account) in due {
+                    if let Err(error) = host.drain_observations(space, account).await {
+                        internal(error);
                     }
                 }
                 drop(host);
@@ -237,7 +235,8 @@ impl Host {
             [cutoff],
         )
         .map_err(internal)?;
-        let due = crate::reactions::next_observation(&tx)?;
+        let due = crate::reactions::next_observation(&tx)?
+            .or(crate::runs::recovery::pending_account(&tx)?);
         let expired = {
             let mut query = tx
                 .prepare_cached(

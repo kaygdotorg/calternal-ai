@@ -21,6 +21,7 @@ pub(crate) fn append(
     now: i64,
     receipt: Option<&crate::space::Receipt>,
     observations: Option<Observations>,
+    stopped_run: Option<uuid::Uuid>,
 ) -> Result<Value> {
     use std::io::Read;
     use std::os::unix::fs::{FileExt, MetadataExt};
@@ -65,6 +66,7 @@ pub(crate) fn append(
     let deliveries = observations.map(|plan| plan.append(space, &next, &record))
         .transpose()?.unwrap_or_default();
     let pending = Pending {
+        stopped_run,
         deliveries,
         next,
         record,
@@ -110,6 +112,8 @@ fn writable(read: &std::fs::File, initial: Signature) -> Result<std::fs::File> {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending<A, R> {
+    #[serde(default)]
+    pub(super) stopped_run: Option<uuid::Uuid>,
     #[serde(default)]
     pub(super) deliveries: Batch,
     pub(super) next: Head,
@@ -165,6 +169,9 @@ impl Pending<&Actor, &Receipt> {
             output,
         )?;
         self.deliveries.store(&tx, self.actor.account, self.record.at)?;
+        if let Some(run) = self.stopped_run {
+            crate::runs::recovery::record_interruption(&tx, run, "published")?;
+        }
         tx.execute("DELETE FROM pending_append WHERE id=1", [])
             .map_err(internal)?;
         tx.commit().map_err(internal)
@@ -246,6 +253,7 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
     if tail.starts_with(&expected) {
         file.sync_data().map_err(internal)?;
         let pending = Pending {
+            stopped_run: pending.stopped_run,
             deliveries: pending.deliveries,
             next: pending.next,
             record: pending.record,

@@ -82,6 +82,7 @@ impl Fixture {
         let (next, record, bytes) =
             make_append(&self.space, head, &self.actor, input, at, Some(&receipt)).unwrap();
         super::append::Pending {
+            stopped_run: None,
             deliveries: Default::default(),
             next,
             record,
@@ -396,6 +397,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
         .unwrap();
         let expected = append_result(&next, &record);
         Pending {
+            stopped_run: None,
             deliveries: Default::default(),
             next,
             record,

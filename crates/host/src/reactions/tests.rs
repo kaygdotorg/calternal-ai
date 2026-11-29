@@ -1,6 +1,8 @@
 //! Pure writes have the same replay disposition with and without an outbox.
 
 use super::*;
+use crate::Call;
+use calternal_types::SpaceId;
 use calternal_auth::{Auth, AuthConfig};
 
 #[test]

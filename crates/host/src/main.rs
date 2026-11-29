@@ -107,7 +107,6 @@ impl RunningEngine {
 
 async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<RunningEngine>)> {
     let host = Arc::new(host);
-    host.start_maintenance();
     let [real_image, account, space, program, credential] = [
         "CALTERNAL_REAL_RUN_IMAGE",
         "CALTERNAL_RUN_SIGN_IN_ACCOUNT",
@@ -143,7 +142,10 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
         }
         (None, None, None, None, None) => match std::env::var("CALTERNAL_RUN_IMAGE") {
             Ok(image) => (image, None),
-            Err(std::env::VarError::NotPresent) => return Ok((host, None)),
+            Err(std::env::VarError::NotPresent) => {
+                host.start_maintenance();
+                return Ok((host, None));
+            }
             Err(error) => return Err(error.into()),
         },
         _ => {
@@ -170,6 +172,7 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
     let backend = Arc::new(backend);
     backend.initialize().await?;
     let host = host.with_podman_runs(backend.clone(), image);
+    host.start_maintenance();
     Ok((
         host,
         Some(RunningEngine {

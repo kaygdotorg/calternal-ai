@@ -552,6 +552,8 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
 
 #[path = "coded/runs.rs"]
 mod runs;
+#[path = "coded/reaction_restart.rs"]
+mod reaction_restart;
 
 #[tokio::test]
 async fn foreign_kind_viewer_state_is_absent_from_reads_queries_and_matching() {
@@ -790,13 +792,6 @@ async fn replay_retries_a_busy_observation_once() {
     .await
     .unwrap();
     first.await.unwrap().unwrap();
-    assert_eq!(
-        observations().await.unwrap()["rows"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
     for _ in 0..2 {
         assert_eq!(retry().await.unwrap(), written);
         assert_eq!(

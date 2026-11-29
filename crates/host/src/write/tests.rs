@@ -25,7 +25,7 @@ fn records_keep_two_actors_in_ledger_order() {
             },
             None,
         )?;
-        write(space, actor, prepared).map(|written| written.value)
+        write(space, actor, prepared, None).map(|written| written.value)
     };
     let output = call(
         &mut space,
@@ -131,7 +131,7 @@ fn perform_uses_the_planner_save_check_without_revalidating() {
             },
             None,
         )?;
-        write(space, &actor, prepared).map(|result| result.value)
+        write(space, &actor, prepared, None).map(|result| result.value)
     };
     let added = call(
         &mut space,

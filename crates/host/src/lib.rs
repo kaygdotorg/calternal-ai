@@ -242,10 +242,10 @@ impl Host {
             let _admission = self.admit_session_blocking(session)?;
             space.runs.admit(run)?;
             if call.call == "s.write" {
-                let written = space.write_call(&actor, call)?;
-                if written.disposition == crate::write::Disposition::Committed {
-                    space.live.notify(None);
-                }
+                let mut chain = worker_calls::Chain::default();
+                chain.session = session.cloned();
+                chain.run = run.copied();
+                let (written, _) = space.write_observed(&actor, call, &chain)?;
                 return Ok(written.value);
             }
             let output = space.call(&actor, call)?;
@@ -295,6 +295,8 @@ impl Host {
         if opened.space.is_none() {
             let mut space = Space::open(&self.root, id, self.retention_ms)?;
             space.scope_existing_viewer_state(actor.account)?;
+            space.owner_display = Some((actor.account, display.clone()));
+            runs::recovery::recover(&mut space, actor.account)?;
             opened.space = Some(space);
         }
         let space = opened.space.as_mut().expect("space initialized");

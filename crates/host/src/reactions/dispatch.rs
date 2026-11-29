@@ -1,6 +1,6 @@
 //! Schedule committed events and acknowledge attempts under the space lock.
 
-use super::{Observation, Observations, outbox, resolve_selector};
+use super::{Observation, outbox, resolve_selector};
 use crate::worker_calls::Chain;
 use crate::{Call, Host, internal};
 use calternal_plugin_host::operations::{Delivery, Event, EventKind, Person};
@@ -23,13 +23,7 @@ impl Host {
             host.with_space(&who, space, |storage| {
                 let _admission = host.admit_session_blocking(chain.session.as_ref())?;
                 storage.runs.admit(chain.run.as_ref())?;
-                let write = storage.prepare_write(&who, call)?;
-                let observations = Observations::new(storage, &who, &chain);
-                let observed = observations.is_some();
-                let written = crate::write::write(storage, &who, write, observations)?;
-                if written.disposition == crate::write::Disposition::Committed {
-                    storage.live.notify(None);
-                }
+                let (written, observed) = storage.write_observed(&who, call, &chain)?;
                 Ok((written.value, observed))
             })
         })
@@ -54,7 +48,13 @@ impl Host {
             let host = self.clone();
             let owner = actor.clone();
             let begin = tokio::task::spawn_blocking(move || {
-                host.with_space(&owner, space, |storage| outbox::begin(&mut storage.db))
+                host.with_space(&owner, space, |storage| {
+                    if host.workers.is_some() {
+                        outbox::begin(&mut storage.db)
+                    } else {
+                        Ok(None)
+                    }
+                })
             })
             .await
             .map_err(internal)??;
@@ -64,7 +64,10 @@ impl Host {
             let host = self.clone();
             let owner = actor.clone();
             tokio::task::spawn_blocking(move || {
-                host.with_space(&owner, space, |storage| outbox::complete(&mut storage.db, &key, error))
+                host.with_space(&owner, space, |storage| {
+                    outbox::complete(&mut storage.db, &key, error)?;
+                    crate::runs::recovery::recover(storage, owner.account)
+                })
             })
             .await
             .map_err(internal)??;
