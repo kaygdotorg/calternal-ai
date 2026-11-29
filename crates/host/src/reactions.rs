@@ -1,23 +1,21 @@
-//! Post-commit observations, assembled while the changed row is still current.
-
+//! Plan and deliver exact post-commit observations.
+mod dispatch;
 mod outbox;
+
 use crate::declarations::Plugin;
-use crate::maintenance::Slot;
+use crate::records::Record;
 use crate::space::{Row, Space};
 use crate::worker_calls::Chain;
-use crate::write::Disposition;
-use crate::{Call, Host, identity, internal};
+use crate::{Host, identity, internal};
 use calternal_format::Source;
-use calternal_plugin_host::operations::{Delivery, Event, EventKind, Person};
-use calternal_types::{Actor, Error, ErrorCode, Result, SpaceId};
-pub(crate) use outbox::expire_pending;
-use outbox::{Claim, OUTBOX_BYTES, OUTBOX_REQUESTS, has_outbox};
-use rusqlite::params;
+use calternal_types::{Actor, Error, ErrorCode, InstallationId, Result, Via};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use uuid::Uuid;
+
+pub(crate) use outbox::{SCHEMA, next_observation};
+use outbox::{OUTBOX_BYTES, OUTBOX_EVENTS};
 
 // A qualified kind is the default selector. Prefix a collection with
 // collection: if it shares a name with a kind.
@@ -57,7 +55,6 @@ pub(crate) fn resolve_selector(
     (owner == id || plugin.manifest.reads.contains(&kind)).then_some((None, kind))
 }
 
-#[derive(Serialize, Deserialize)]
 struct Listener {
     plugin: String,
     selector: String,
@@ -65,8 +62,19 @@ struct Listener {
     kind: String,
 }
 
+/// Authority that travels with an owed delivery. Admission rechecks it on dispatch.
+#[derive(Clone, Serialize, Deserialize)]
+struct Authority {
+    actor: Actor,
+    ancestry: Vec<String>,
+    request: Option<String>,
+    installation: Option<InstallationId>,
+    run: Option<crate::runs::RunScopeGrant>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Observation {
+    authority: Authority,
     plugin: String,
     selector: String,
     item: Uuid,
@@ -75,311 +83,151 @@ struct Observation {
     after: Value,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Before {
-    row: Value,
-    matches: Vec<bool>,
-    bytes: usize,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Prepared {
-    actor: Actor,
-    key: String,
-    before: BTreeMap<Uuid, Before>,
+/// Collect observations from the before and planned rows under the space lock.
+pub(crate) struct Observations {
+    authority: Authority,
+    key: Uuid,
     listeners: Vec<Listener>,
+    bytes: usize,
+    batch: Batch,
 }
 
-impl Host {
-    pub(crate) async fn write_and_notify(
-        self: Arc<Self>,
-        actor: Actor,
-        space: SpaceId,
-        call: Call,
-        chain: Chain,
-    ) -> Result<Value> {
-        let host = self.clone();
-        let who = actor.clone();
-        let ancestry = chain.plugins.clone();
-        let session = chain.session.clone();
-        let run = chain.run;
-        let (result, batch) = tokio::task::spawn_blocking(move || {
-            host.with_space_slot(&who, space, |storage, slot| {
-                let _admission = host.admit_session_blocking(session.as_ref())?;
-                storage.runs.admit(run.as_ref())?;
-                let (result, disposition, batch) =
-                    storage.observe_write(&who, call, &ancestry, slot)?;
-                if disposition == Disposition::Committed {
-                    storage.live.notify(None);
-                }
-                Ok((result, batch))
-            })
-        })
-        .await
-        .map_err(internal)??;
-        let Some((claim, events)) = batch else {
-            return Ok(result);
-        };
-        for event in events {
-            let event_key = event.key.clone();
-            let host = self.clone();
-            let watcher = match &chain.run {
-                Some(grant) => Actor::run(actor.account, &event.plugin, grant.id),
-                None => Actor::plugin(actor.account, &event.plugin),
-            };
-            let checked = watcher.clone();
-            let plugin = event.plugin.clone();
-            let endpoint = tokio::task::spawn_blocking(move || {
-                host.with_space(&checked, space, |storage| host.endpoint(storage, &plugin))
-            })
-            .await
-            .map_err(internal)?;
-            let delivery = async {
-                let endpoint = endpoint?;
-                let mut next = chain.clone();
-                next.plugins.push(event.plugin);
-                let request = next
-                    .request
-                    .get_or_insert_with(|| event.key.clone())
-                    .clone();
-                self.clone()
-                    .deliver(
-                        endpoint,
-                        watcher,
-                        next,
-                        Delivery {
-                            selector: event.selector,
-                            input: event.after,
-                            me: Person {
-                                id: actor.account,
-                                role: "owner".into(),
-                            },
-                            space,
-                            event: Event {
-                                kind: EventKind::Change,
-                                key: event.key,
-                                item: Some(event.item),
-                                before: event.before,
-                                request: Some(request),
-                                selected_operation: None,
-                            },
-                        },
-                    )
-                    .await
-            }
-            .await;
-            match delivery {
-                Ok(_) => {
-                    let host = self.clone();
-                    let actor = actor.clone();
-                    let gesture = claim.id;
-                    tokio::task::spawn_blocking(move || {
-                        host.with_space(&actor, space, |storage| {
-                            storage.ack_observation(&gesture, &event_key)
-                        })
-                    })
-                    .await
-                    .map_err(internal)??;
-                }
-                Err(error) => {
-                    eprintln!("calternal-host: change delivery failed ({:?})", error.code);
-                }
-            }
-        }
-        Ok(result)
-    }
+/// Encoded deliveries with their reserved per-write event and byte budget.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Batch {
+    events: Vec<(String, String)>,
 }
 
-impl Space {
-    fn listeners(&self, actor: &Actor, ancestry: &[String]) -> Vec<Listener> {
-        if ancestry.len() >= 8 {
-            return Vec::new();
+impl Observations {
+    /// Freeze the subscriber list and originating authority for one write.
+    pub(crate) fn new(space: &Space, actor: &Actor, chain: &Chain) -> Option<Self> {
+        if chain.plugins.len() >= 8 {
+            return None;
         }
         let caller = identity(actor).0;
-        self.code
-            .iter()
-            .filter(|(plugin, _)| plugin.as_str() != caller && !ancestry.contains(plugin))
+        let listeners: Vec<_> = space.code.iter()
+            .filter(|(id, _)| id.as_str() != caller && !chain.plugins.contains(id))
             .flat_map(|(id, installed)| {
-                installed
-                    .registration
-                    .changes
-                    .iter()
-                    .filter_map(move |selector| {
-                        let (collection, kind) =
-                            resolve_selector(&self.plugins[id], &self.plugins, selector)?;
-                        Some(Listener {
-                            plugin: id.clone(),
-                            selector: selector.clone(),
-                            collection,
-                            kind,
-                        })
-                    })
-            })
-            .collect()
+                installed.registration.changes.iter().filter_map(move |selector| {
+                    let (collection, kind) =
+                        resolve_selector(&space.plugins[id], &space.plugins, selector)?;
+                    Some(Listener { plugin: id.clone(), selector: selector.clone(), collection, kind })
+                })
+            }).collect();
+        (!listeners.is_empty()).then(|| Self {
+            authority: Authority {
+                actor: actor.clone(),
+                ancestry: chain.plugins.clone(),
+                request: chain.request.clone(),
+                installation: chain.session.as_ref().map(crate::Session::installation),
+                run: chain.run,
+            },
+            key: Uuid::now_v7(),
+            listeners,
+            bytes: 0,
+            batch: Batch::default(),
+        })
     }
 
-    fn observe_write(
+    /// Charge and encode the observations for one changed item before publication.
+    /// Planned record rows let collection queries see an append before it is on disk.
+    pub(crate) fn item(
         &mut self,
-        actor: &Actor,
-        mut call: Call,
-        ancestry: &[String],
-        slot: &Slot,
-    ) -> Result<(Value, Disposition, Option<(Claim, Vec<Observation>)>)> {
-        let standalone = |space: &mut Self, call| {
-            space
-                .write_call(actor, call)
-                .map(|written| (written.value, written.disposition, None))
-        };
-        if call.input.get("preview") == Some(&Value::Bool(true)) {
-            return standalone(self, call);
-        }
-        let now = calternal_types::now_ms();
-        let cutoff = now - self.retention_ms;
-        let listeners = self.listeners(actor, ancestry);
-        if !has_outbox(&self.db)? {
-            if listeners.is_empty() {
-                return standalone(self, call);
-            }
-            self.initialize_outbox()?;
-        }
-        // Finish a committed preparation while its post-write row is current.
-        self.recover_observations(cutoff)?;
-        let key = call
-            .idempotency_key
-            .get_or_insert_with(|| Uuid::now_v7().to_string())
-            .clone();
-        let write = self.prepare_write(actor, call)?;
-        let receipt = write.receipt.as_ref().expect("observed write key");
-        let writer = &receipt.actor;
-        let gesture = receipt.proof.gesture;
-        let outbox_key = self.hash(&serde_json::to_vec(&(writer, &gesture)).map_err(internal)?);
-        if receipt.replay.is_some() || listeners.is_empty() {
-            let written = crate::write::write(self, actor, write)?;
-            let batch = if written.disposition == Disposition::Replayed {
-                self.claim_observations(slot, outbox_key, cutoff)?
-            } else {
-                None
-            };
-            return Ok((written.value, written.disposition, batch));
-        }
-        expire_pending(&self.db, cutoff)?;
-        let count = self
-            .db
-            .query_row(
-                "SELECT count(*) FROM (
-                SELECT gesture FROM pending_observations UNION
-                SELECT gesture FROM prepared_observations
-            )",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(internal)?;
-        if count >= OUTBOX_REQUESTS {
-            return Err(Error::unavailable(
-                "Too many change deliveries are awaiting retry.",
-            ));
-        }
-        let items = write.targets().collect::<BTreeSet<_>>();
-        let mut before = BTreeMap::new();
-        let mut prior_bytes = 0usize;
-        for id in items {
-            let Some(row) = self.rows.get(&id) else {
-                continue;
-            };
-            if !listeners
-                .iter()
-                .any(|listener| listener.kind == row.head.kind)
-            {
+        space: &Space,
+        id: Uuid,
+        after: Option<&Row>,
+        records: Option<&[Record]>,
+    ) -> Result<()> {
+        let before = space.rows.get(&id);
+        let Some(row) = after.or(before) else { return Ok(()) };
+        let mut snapshots = None;
+        for listener in self.listeners.iter().filter(|listener| listener.kind == row.head.kind) {
+            let before_member = before.map(|row| self.matches(space, listener, row, None))
+                .transpose()?.unwrap_or(false);
+            let after_member = after.map(|row| self.matches(space, listener, row, records))
+                .transpose()?.unwrap_or(false);
+            if !before_member && !after_member {
                 continue;
             }
-            let bytes = row.head.prefix as usize;
-            prior_bytes = prior_bytes.saturating_add(bytes);
-            if prior_bytes > OUTBOX_BYTES {
+            let bytes = before.map_or(0, |row| row.head.prefix as usize)
+                .saturating_add(after.map_or(0, |row| row.head.prefix as usize));
+            let remaining = OUTBOX_BYTES - self.bytes;
+            if self.batch.events.len() == OUTBOX_EVENTS || bytes > remaining {
                 return Err(observation_limit());
             }
-            let before_row = snapshot(row);
-            let membership = listeners
-                .iter()
-                .map(|listener| self.matches(actor, listener, row))
-                .collect::<Vec<_>>();
-            before.insert(
-                id,
-                Before {
-                    row: before_row,
-                    matches: membership,
-                    bytes,
-                },
-            );
+            let (before, after) = snapshots.get_or_insert_with(|| {
+                (before.map(snapshot), after.map(snapshot).unwrap_or_default())
+            });
+            let key = blake3::Hash::from_bytes(space.hash(
+                &serde_json::to_vec(&(self.key, id, &listener.plugin, &listener.selector)).map_err(internal)?
+            )).to_hex().to_string();
+            let event = Observation {
+                authority: self.authority.clone(),
+                plugin: listener.plugin.clone(),
+                selector: listener.selector.clone(),
+                item: id,
+                key: key.clone(),
+                before: before.clone(),
+                after: after.clone(),
+            };
+            let encoded = calternal_plugin_host::bounded_json(&event, remaining)
+                .map_err(|_| observation_limit())?;
+            self.bytes += bytes.max(encoded.len());
+            self.batch.events.push((key, String::from_utf8(encoded).map_err(internal)?));
         }
-        let prepared = Prepared {
-            actor: actor.clone(),
-            key,
-            before,
-            listeners,
-        };
-        let data = calternal_plugin_host::bounded_json(&prepared, OUTBOX_BYTES)
-            .map_err(|_| observation_limit())?;
-        self.db
-            .execute(
-                "INSERT OR REPLACE INTO prepared_observations VALUES (?1,?2,?3,?4,?5)",
-                params![&outbox_key[..], writer, &gesture[..], now, data],
-            )
-            .map_err(internal)?;
-        let written = match crate::write::write(self, actor, write) {
-            Ok(result) => result,
-            Err(error) => {
-                // These refusals happen before publication. Keep the
-                // preparation on internal failures that recovery may finish.
-                if matches!(
-                    error.code,
-                    ErrorCode::InvalidInput
-                        | ErrorCode::Forbidden
-                        | ErrorCode::NotFound
-                        | ErrorCode::TooLarge
-                ) {
-                    self.remove_prepared(&outbox_key)?;
-                }
-                return Err(error);
-            }
-        };
-        if let Err(error) = self.finish_prepared(&prepared, &written.value, outbox_key, now) {
-            eprintln!(
-                "calternal-host: could not record change deliveries ({:?})",
-                error.code
-            );
-        }
-        let batch = self.claim_observations(slot, outbox_key, cutoff)?;
-        Ok((written.value, written.disposition, batch))
+        Ok(())
     }
 
-    fn matches(&self, actor: &Actor, listener: &Listener, row: &Row) -> bool {
-        if listener.kind != row.head.kind {
-            return false;
+    /// Plan an append without reading its item file or changing the live row.
+    pub(crate) fn append(
+        mut self,
+        space: &Space,
+        next: &crate::space::Head,
+        record: &Record,
+    ) -> Result<Batch> {
+        let mut after = space.row(next.id)?.clone();
+        after.head = next.clone();
+        let mut records = if self.listeners.iter().any(|listener| {
+            listener.kind == next.kind && listener.collection.is_some()
+        }) {
+            space.records(next.id)?
+        } else {
+            Vec::new()
+        };
+        records.push(record.clone());
+        self.item(space, next.id, Some(&after), Some(&records))?;
+        self.reserve(space)
+    }
+
+    /// Check queue capacity while the publishing write still holds the space lock.
+    pub(crate) fn reserve(self, space: &Space) -> Result<Batch> {
+        if !self.batch.events.is_empty() {
+            self.batch.reserve(&space.db)?;
         }
-        let viewer = match &actor.via {
-            Some(calternal_types::Via::Run { id, .. }) => {
-                Actor::run(actor.account, &listener.plugin, *id)
-            }
-            _ => Actor::plugin(actor.account, &listener.plugin),
+        Ok(self.batch)
+    }
+
+    fn matches(
+        &self,
+        space: &Space,
+        listener: &Listener,
+        row: &Row,
+        records: Option<&[Record]>,
+    ) -> Result<bool> {
+        let account = self.authority.actor.account;
+        let viewer = match self.authority.actor.via {
+            Some(Via::Run { id, .. }) => Actor::run(account, &listener.plugin, id),
+            _ => Actor::plugin(account, &listener.plugin),
         };
         match &listener.collection {
-            None => true,
-            Some(id) => self
-                .collection(id)
-                .and_then(|collection| crate::query::contains(self, &viewer, collection, row))
-                .unwrap_or_else(|error| {
-                    let _ = internal(error);
-                    false
-                }),
+            None => Ok(true),
+            Some(id) => crate::query::contains(space, &viewer, space.collection(id)?, row, records),
         }
     }
 }
 
 fn observation_limit() -> Error {
-    Error::new(
-        ErrorCode::TooLarge,
-        "Change deliveries exceed the observation budget.",
-    )
+    Error::new(ErrorCode::TooLarge, "Change deliveries exceed the observation budget.")
 }
 
 fn snapshot(row: &Row) -> Value {

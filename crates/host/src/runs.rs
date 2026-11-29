@@ -153,7 +153,7 @@ impl Run {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 pub(crate) struct RunScopeGrant {
     pub(crate) id: Uuid,
     space: SpaceId,

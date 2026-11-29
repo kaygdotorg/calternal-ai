@@ -22,7 +22,7 @@ pub(crate) type Slot = Arc<SpaceSlot>;
 
 pub(crate) struct SpaceSlot {
     pub(crate) resident: Mutex<Resident>,
-    pub(crate) observing: Mutex<std::collections::BTreeSet<[u8; 32]>>,
+    pub(crate) observing: tokio::sync::Mutex<()>,
     pub(crate) http_work: Arc<tokio::sync::Semaphore>,
     pub(crate) live_codecs: Arc<tokio::sync::Semaphore>,
 }
@@ -41,19 +41,33 @@ impl Host {
         tokio::spawn(async move {
             let mut cursor = None;
             loop {
-                tokio::time::sleep(INTERVAL).await;
                 let Some(host) = host.upgrade() else {
                     return;
                 };
+                let scanner = host.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    if let Err(error) = host.sweep(&mut cursor) {
+                    let mut due = Vec::new();
+                    if let Err(error) = scanner.sweep(&mut cursor, &mut due) {
                         internal(error);
                     }
-                    cursor
+                    (cursor, due)
                 })
                 .await;
-                let Ok(next) = result else { return };
+                let Ok((next, due)) = result else { return };
                 cursor = next;
+                if host.workers.is_some() {
+                    for (space, account) in due {
+                        if let Err(error) = host.drain_observations(space, account).await {
+                            internal(error);
+                        }
+                    }
+                }
+                drop(host);
+                tokio::time::sleep(if cursor.is_some() {
+                    Duration::from_millis(250)
+                } else {
+                    INTERVAL
+                }).await;
             }
         });
     }
@@ -71,7 +85,7 @@ impl Host {
                 space: None,
                 visited: Instant::now(),
             }),
-            observing: Mutex::default(),
+            observing: tokio::sync::Mutex::default(),
             http_work: Arc::new(tokio::sync::Semaphore::new(8)),
             live_codecs: Arc::new(tokio::sync::Semaphore::new(8)),
         });
@@ -79,7 +93,7 @@ impl Host {
         Ok(slot)
     }
 
-    fn sweep(&self, cursor: &mut Option<ReadDir>) -> Result<()> {
+    fn sweep(&self, cursor: &mut Option<ReadDir>, due: &mut Vec<(SpaceId, calternal_types::AccountId)>) -> Result<()> {
         let active: Vec<_> = self
             .spaces
             .lock()
@@ -88,7 +102,9 @@ impl Host {
             .map(|(id, slot)| (*id, slot.clone()))
             .collect();
         for (id, slot) in active {
-            self.sweep_open(id, slot)?;
+            if let Some(account) = self.sweep_open(id, slot)? {
+                due.push((id, account));
+            }
         }
         if cursor.is_none() {
             let state = self.root.join("state");
@@ -119,23 +135,26 @@ impl Host {
                 continue;
             };
             if name == id.to_string() && entry.file_type().map_err(internal)?.is_dir() {
-                if let Err(error) = self.sweep_dormant(id) {
-                    internal(error);
+                match self.sweep_dormant(id) {
+                    Ok(Some(account)) => due.push((id, account)),
+                    Ok(None) => (),
+                    Err(error) => { internal(error); }
                 }
             }
         }
         Ok(())
     }
 
-    fn sweep_open(&self, id: SpaceId, slot: Slot) -> Result<()> {
+    fn sweep_open(&self, id: SpaceId, slot: Slot) -> Result<Option<calternal_types::AccountId>> {
         let Ok(mut entry) = slot.resident.try_lock() else {
-            return Ok(());
+            return Ok(None);
         };
         let idle = entry.visited.elapsed() >= IDLE;
         let busy = entry
             .space
             .as_ref()
             .is_some_and(|space| space.live.has_subscribers() || space.runs.is_active());
+        let mut due = None;
         if let Some(space) = &mut entry.space {
             let day = time::OffsetDateTime::now_utc().date();
             if space.projection_day != day {
@@ -145,12 +164,7 @@ impl Host {
             if let Err(error) = space.expire_trash() {
                 internal(error);
             }
-            if let Err(error) = crate::reactions::expire_pending(
-                &space.db,
-                calternal_types::now_ms() - self.retention_ms,
-            ) {
-                internal(error);
-            }
+            due = crate::reactions::next_observation(&space.db)?;
         }
         if idle && !busy {
             let registry = self.spaces.lock().map_err(internal)?;
@@ -163,7 +177,7 @@ impl Host {
                 self.unregister_empty(id, &slot)?;
             }
         }
-        Ok(())
+        Ok(due)
     }
 
     fn unregister_empty(&self, id: SpaceId, slot: &Slot) -> Result<()> {
@@ -174,13 +188,13 @@ impl Host {
         Ok(())
     }
 
-    fn sweep_dormant(&self, id: SpaceId) -> Result<()> {
+    fn sweep_dormant(&self, id: SpaceId) -> Result<Option<calternal_types::AccountId>> {
         let slot = self.space_slot(id)?;
         let Ok(entry) = slot.resident.try_lock() else {
-            return Ok(());
+            return Ok(None);
         };
         if entry.space.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         // Keep the same slot visible to concurrent demand until the dormant
         // ledger has closed. This path opens no item catalog or worker.
@@ -189,7 +203,7 @@ impl Host {
         result
     }
 
-    fn expire_dormant(&self, id: SpaceId) -> Result<()> {
+    fn expire_dormant(&self, id: SpaceId) -> Result<Option<calternal_types::AccountId>> {
         let name = id.to_string();
         let state = self.root.join("state");
         let private = state.join(&name);
@@ -223,7 +237,7 @@ impl Host {
             [cutoff],
         )
         .map_err(internal)?;
-        crate::reactions::expire_pending(&tx, cutoff)?;
+        let due = crate::reactions::next_observation(&tx)?;
         let expired = {
             let mut query = tx
                 .prepare_cached(
@@ -257,7 +271,8 @@ impl Host {
             }
             trash.sync().map_err(internal)?;
         }
-        tx.commit().map_err(internal)
+        tx.commit().map_err(internal)?;
+        Ok(due)
     }
 }
 
@@ -325,10 +340,10 @@ mod tests {
                 .expect("the new UTC day refreshes subscribers");
             assert!(Arc::ptr_eq(&slot, &host.space_slot(space).unwrap()));
             drop(slot);
-            host.sweep(&mut None).unwrap();
+            host.sweep(&mut None, &mut Vec::new()).unwrap();
             assert!(host.spaces.lock().unwrap().contains_key(&space));
             drop(observer);
-            host.sweep(&mut None).unwrap();
+            host.sweep(&mut None, &mut Vec::new()).unwrap();
             assert!(!host.spaces.lock().unwrap().contains_key(&space));
             let db = Connection::open(
                 host.root

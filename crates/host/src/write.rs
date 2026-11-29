@@ -5,6 +5,7 @@ mod declared;
 use apply::apply;
 
 use crate::declarations::{Fields, Kind, OperationForm, apply_fields, write_item};
+use crate::reactions::Observations;
 use crate::records::{self, Record};
 use crate::space::{Head, ITEM_BYTES, Receipt, Row, Space};
 use crate::{WRITE_BYTES, identity, internal, result};
@@ -98,20 +99,6 @@ pub(crate) struct PreparedWrite {
     pub(crate) receipt: Option<Receipt>,
 }
 
-impl PreparedWrite {
-    pub(crate) fn targets(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.input.changes.iter().filter_map(|change| match change {
-            Change::Add { .. } => None,
-            Change::Update { item, .. }
-            | Change::Perform { item, .. }
-            | Change::Remove { item }
-            | Change::Append { item, .. }
-            | Change::Edit { item, .. }
-            | Change::Redact { item, .. } => Some(*item),
-        })
-    }
-}
-
 pub(crate) fn prepare(
     space: &Space,
     actor: &Actor,
@@ -140,7 +127,13 @@ pub(crate) fn prepare(
     })
 }
 
-pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -> Result<Written> {
+/// Validate, reserve deliveries and publish one write while the space lock is held.
+pub(crate) fn write(
+    space: &mut Space,
+    actor: &Actor,
+    prepared: PreparedWrite,
+    mut observations: Option<Observations>,
+) -> Result<Written> {
     let PreparedWrite {
         input,
         identity,
@@ -161,7 +154,7 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
         space.permits(actor, &head.kind, true)?;
         let kind = space.kind(&head.kind)?;
         operation(&kind, actor, "append record", None)?;
-        let value = records::append(space, actor, head, record.clone(), now, receipt.as_ref())?;
+        let value = records::append(space, actor, head, record.clone(), now, receipt.as_ref(), observations)?;
         return Ok(Written {
             value,
             disposition: Disposition::Committed,
@@ -348,6 +341,19 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
         });
     }
 
+    let deliveries = if let Some(mut observations) = observations.take() {
+        for (id, current) in &working {
+            observations.item(
+                space,
+                *id,
+                (!current.retired).then_some(&current.row),
+                Some(&current.records),
+            )?;
+        }
+        Some(observations.reserve(space)?)
+    } else {
+        None
+    };
     space.recovery_needed = true;
     let mut placements = Vec::new();
     let mut instruction_paths = std::collections::BTreeSet::new();
@@ -441,6 +447,9 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
     }
     if let Some(receipt) = receipt {
         receipt.store(&tx, &value, now)?;
+    }
+    if let Some(deliveries) = deliveries {
+        deliveries.store(&tx, actor.account, now)?;
     }
     tx.execute(
         "INSERT INTO publication VALUES(1,?1)",

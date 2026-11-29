@@ -188,6 +188,7 @@ impl Space {
                 .map_err(internal)?;
         }
         db.execute_batch(VIEWER_STATE_SCHEMA).map_err(internal)?;
+        db.execute_batch(crate::reactions::SCHEMA).map_err(internal)?;
         let key: Option<Vec<u8>> = db
             .query_row("SELECT key FROM key_material WHERE id=1", [], |row| {
                 row.get(0)
@@ -397,7 +398,7 @@ impl Space {
         call: Call,
     ) -> Result<crate::write::Written> {
         let prepared = self.prepare_write(actor, call)?;
-        crate::write::write(self, actor, prepared)
+        crate::write::write(self, actor, prepared, None)
     }
 
     pub(crate) fn call(&mut self, actor: &Actor, call: Call) -> Result<Value> {

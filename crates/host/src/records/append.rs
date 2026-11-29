@@ -1,6 +1,7 @@
 //! Two-flush single append and recovery from durable preparation.
 use super::{Input, Record, Signature, encode, link, seal};
 use crate::internal;
+use crate::reactions::{Batch, Observations};
 use crate::space::{Head, Receipt, Space};
 use calternal_types::{Actor, Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,6 +20,7 @@ pub(crate) fn append(
     input: Input,
     now: i64,
     receipt: Option<&crate::space::Receipt>,
+    observations: Option<Observations>,
 ) -> Result<Value> {
     use std::io::Read;
     use std::os::unix::fs::{FileExt, MetadataExt};
@@ -60,7 +62,10 @@ pub(crate) fn append(
     let end = head.length;
     let (next, record, bytes) = make_append(space, &head, actor, input, now, receipt)?;
     let output = append_result(&next, &record);
+    let deliveries = observations.map(|plan| plan.append(space, &next, &record))
+        .transpose()?.unwrap_or_default();
     let pending = Pending {
+        deliveries,
         next,
         record,
         actor,
@@ -105,6 +110,8 @@ fn writable(read: &std::fs::File, initial: Signature) -> Result<std::fs::File> {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending<A, R> {
+    #[serde(default)]
+    pub(super) deliveries: Batch,
     pub(super) next: Head,
     pub(super) record: Record,
     pub(super) actor: A,
@@ -157,6 +164,7 @@ impl Pending<&Actor, &Receipt> {
             self.receipt,
             output,
         )?;
+        self.deliveries.store(&tx, self.actor.account, self.record.at)?;
         tx.execute("DELETE FROM pending_append WHERE id=1", [])
             .map_err(internal)?;
         tx.commit().map_err(internal)
@@ -238,6 +246,7 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
     if tail.starts_with(&expected) {
         file.sync_data().map_err(internal)?;
         let pending = Pending {
+            deliveries: pending.deliveries,
             next: pending.next,
             record: pending.record,
             actor: &pending.actor,
