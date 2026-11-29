@@ -1,7 +1,7 @@
-# The kind and collection format · revision 10
+# The kind and collection format · revision 11
 
-**Revision 10, 2026-11-28** (Chat-first implementation and coordinator
-sets 11–16 and the browser follow-up). This is the single statement of the on-disk
+**Revision 11, 2026-11-29** (explicit client declarations after Chat,
+Reading List, Tasks and review R4). This is the single statement of the on-disk
 format and the plugin call surface; a builder implements from it alone.
 
 It applies, all binding:
@@ -19,9 +19,11 @@ It applies, all binding:
   audit, for context.
 
 Where they contradict older text, the newer wins. The contradictions
-revision 6 resolved are in §19. See §21 for revisions 7–10 and the
+revision 6 resolved are in §19. See §21 for revisions 7–11 and the
 closing section for differences between the decisions and the code. Items the
-owner has not decided are marked **OPEN** in §17.
+owner has not decided are marked **OPEN** in §17 and §23.
+The civil clock, repeat lifecycle and access-loss rules follow the
+[2026-11-29 decisions](../morning-2026-11-21.md#2026-11-29-the-owners-answers-to-the-morning-questions).
 
 The aim (owner, round 33): a very strong, very versatile plugin API that lets
 plugins change nearly everything in the spaces where they are installed,
@@ -51,8 +53,9 @@ grammar; a person can write a sum by hand; an agent writes anything larger.
 18. Counts, and two ways to say one thing
 19. Contradictions resolved (revision 6)
 20. Choices that no decision covers
-21. Change list (revisions 7 through 10)
+21. Change list (revisions 7 through 11)
 22. Code and specification disagree (after the appendices)
+23. Typed client catalogue and review coverage
 
 Appendices:
 
@@ -260,6 +263,7 @@ comment     = " # " { char } | "# " { char } ;   (* L5 *)
 | `fields` | Field lines | yes | 2.7 |
 | `records` | Record field lines | no | 2.8 |
 | `state` | Per-person keys | no | 2.9 |
+| `read position` | A per-person record-anchor state key | no; automatic tracking requires the binding | 2.9 |
 | `lines` | Line items in other kinds' notes | no | 2.10 |
 | `unique` | One item per value | no | 2.11 |
 | `together` | Fields merged as one | no | 2.12 |
@@ -270,8 +274,8 @@ comment     = " # " { char } | "# " { char } ;   (* L5 *)
 | `search` | Fields searched, in order of weight | no; default title, then body | 2.16 |
 | `template` | A template's name, or `none` | no | 2.17 |
 | `ical`, `vcard` | The CalDAV or CardDAV mapping | no | 2.18 |
-| `row` | Fields on one line | no; default the first text field | 2.19 |
-| `page` | Entries on the item's page | no; default every field, then the body | 2.19 |
+| `row` | Named row roles and extra fields | no; neutral title, no other roles | 2.19 |
+| `page` | Ordered sections on the item's page | no; default declared fields in order, then the body | 2.19 |
 | `protected` | Fields additions can never push out of view | no; default the title | 2.19 |
 | `operations` | Everything that can be done to an item | operations-only kinds: yes | 2.20 |
 | body | Plain text for people and agents, written as the folder's `AGENTS.md` | yes | 2.2 |
@@ -546,6 +550,7 @@ state:
 state:
   read through: record anchor
   muted: yes/no, default no
+read position: state.read through
 ```
 
 - **What it holds:** per-person keys for this kind's items, stored in the
@@ -559,6 +564,18 @@ state:
   that reads `state.` or a per-person setting is computed per viewer when
   the item is listed, and never stored in the shared index (review 24).
 - **Code** reads and writes them through `s.state` (§8.1).
+- **`read position: state.<key>`** binds automatic read tracking to one
+  `record anchor` key on a kind with records. It uses the existing
+  per-viewer state write. The host accepts only a readable ledger anchor
+  of the same item and advances by ledger order. Repeating or receiving
+  an older position is a no-op. An unbound anchor remains ordinary
+  state, for example a manual bookmark.
+- A focused transcript can report the latest verified record shown at
+  its visible end. Initial background loads, scrollback, collapsed
+  transcripts, outside records and records from another item never
+  supply a read position. A records section spanning items does not
+  advance the containing item's cursor. Coalesce repeated reports and
+  wait for the host's state result before confirming the advance.
 
 ### 2.10 `lines:` (C1)
 
@@ -761,26 +778,62 @@ ical: VEVENT
 ### 2.19 `row:`, `page:` and `protected:`
 
 ```text
-row: <field>…
+row: <row entry>… | []
+<row entry> = <role> <field> | <field>
+<role> = title | subtitle | leading | time
 page: <entry>…
 protected: <field>…
 ```
 
-`<entry>` is one of:
-
-- a field;
-- `body`, `properties`, `image` or `preview`;
-- `records(<field>…)`, showing each record's Markdown body and the listed
-  record fields;
-- `records(from(<kind>.<link field>))`, a records view over several items
-  (fifth set);
-- `web(<field>)`, an HTML body in a web view (fifth set).
-
 ```markdown
-row: title, site
-page: properties, body
+row: title title, subtitle site, leading owner, time edited, unread
+page: summary, body, records(topic, quote reply to)
 protected: from, outside sender
 ```
+
+- Roles occur at most once. `title` and `subtitle` select text values.
+  `leading` selects a `person`, `people`, readable image-valued file
+  field or the built-in `image` source. The resolved source type
+  selects the renderer. `time` selects a date, time or when value,
+  including built-in `created` or `edited`. A computed source must
+  resolve to a compatible type.
+- Plain fields render as extra values in their declared order. An
+  explicitly listed numeric field with the existing `badge` flag is
+  the badge (§2.7). At most one listed field may have that flag. Show
+  its value and use its declared field name as the accessible label.
+  An empty badge is absent and zero is a value. Richer badge policy is
+  **OPEN** (§23).
+- Omitted or empty title uses the host's localized neutral item label.
+  Other missing or empty roles have no content. A title supplies
+  neither avatar initials nor an edit time. Tables use their own
+  columns (§5.2).
+
+A page entry is a field, `body`, `properties`, `image`, `preview`,
+`web(<field>)`, or a records section:
+
+```text
+records(<record entry>…)
+<record entry> = from(<kind>.<link field>) | <record field> | quote <record-link field>
+```
+
+- In a records entry, `from(…)` may occur once at the start, and
+  `quote` may occur once at the end. Both are optional.
+- Render sections and their selected fields in order, including any
+  field called `title`. Only an omitted `page:` expands to every
+  declared field in source order and then the item Markdown body.
+  `page: []` has zero sections. `properties` expands to the declared
+  fields in source order. Record sections show each verified record's
+  Markdown body and the selected record fields. An empty field list
+  means zero extra record fields. `from(…)` uses the source kind's
+  record schema. Read those records through that kind's access checks.
+- `quote <record-link field>` in a records section names the source
+  for its quote preview. The compiler checks the record field's link
+  type, independently of the composer input. Each readable record
+  projects a host-resolved preview for that link, or a generic
+  unavailable result for a missing or unreadable target. It can resolve
+  a readable target outside the loaded transcript. Use a bounded
+  plain-text excerpt, with the host-resolved author name when available.
+  Preview links and quote actions depend on current readability.
 
 - **Protected fields** are drawn by the host, in a strip outside any
   replacement frame, in a host font that themes cannot change (S34).
@@ -806,6 +859,12 @@ change record[: <field>…][, within <duration>][, when <condition>]
 remove record[: when <condition>]
 target    = <field> | state.<key>
 placement = swipe | menu | primary
+
+# Optional children of an operation
+label: "<text>"
+icon: <catalogue token>
+inputs:
+  <input>: <type>[, required][, default <value>][, from <field>]
 ```
 
 | Line | Example |
@@ -831,6 +890,59 @@ use this declaration. For an item-scoped coded operation, declare
 `item: link(<its kind>), required` and pass the target UUID under `item`.
 An operation without this input has no event item. Other links are
 ordinary inputs, such as a targetless harness receiving a chat UUID.
+A coded item operation may also declare `record: link(<its kind> records)`
+with `required` to target a record of that item. The host verifies the
+link belongs to the item and applies the record's rights before calling
+the handler. This reserved targeting input differs from an ordinary
+record link such as a composer quote.
+
+`label` names an action in every declared placement and in generated
+clients. Without it, use the operation's declared name verbatim, or the
+host's localized name for a built-in. Use an explicit `icon` if supplied
+and draw a labeled action when there is no icon. No placement implies a
+specific image or a toggle. Project declared actions in source order
+within each placement. Append implicit built-ins in their grammar
+order. Built-ins with no placement use the menu, except Add and Append
+Record which use the corresponding creation affordance. Named actions
+with no placement remain callable without an automatic visible action.
+Extensions keep their existing menu-only rule.
+
+Build one input schema from the checked operation:
+
+- Built-in add and append use their declared input lists. Use `add: []`
+  or `append record: []` for an explicit empty list. Omitted lists
+  use the kind's ordinary writable stored fields or record fields in
+  declaration order. Explicitly empty lists stay empty. Change and
+  change record expose writable stored fields allowed by their
+  declaration. Body is a separate Markdown input on the applicable
+  built-in, governed by the same write policy. It is never an inferred
+  field. Built-in changes prefill from the loaded target. Add and
+  append start with operation or field defaults where declared.
+- A named assignment exposes only its `ask` targets in assignment
+  order, with each target's type and label. Only an explicit input
+  schema binding prefills a coded input from a readable target field.
+  The types must agree. A literal default is schema data. Contextual
+  defaults such as `today` are evaluated by the host when omitted on
+  creation. The client does not synthesize inputs from similarly named
+  fields or fabricate missing values.
+- For changes, wait for detail, retain the loaded base version and send
+  only explicit edits. An omitted key leaves the stored value alone.
+  Explicit null clears a clearable optional input. Omission on creation
+  allows a declared default. An untouched body is omitted, while an
+  explicitly emptied editable body is the empty string. Use the loaded
+  version for built-in edits and carry any required base for named
+  operations, including assignments to `together` fields.
+
+Use the host's item or record applicability result for every action.
+Only an explicit allowed result offers an action on that target.
+Evaluate `when`, rights, owner/author rules, `within` and host support in
+the same context as execution. Unknown or missing applicability leaves
+the action unavailable until evaluated. Calls recheck against current
+data. Form targets, versions and other gesture-bound inputs come from
+the projected binding. For an assignment or coded call, binds supplied
+by the invoking surface take precedence over prefill and defaults.
+An action form cannot edit a bound target or board destination. Literal and computed assignments stay on the
+host. See §23 for call and record projection.
 
 ```markdown
 operations:
@@ -907,6 +1019,50 @@ only, clamped to the last sync, and "newest wins" uses receipt order (S26).
 
 **Every value is drawn as data**, never concatenated into markup or style
 (S15).
+
+#### Form values and client wire values
+
+The following encoding applies to typed catalogue defaults, query/read
+and live values, write and coded-call inputs, and typed results. The
+schema supplies the type. Heterogeneous results without a schema carry
+a type discriminator for each value. Item Markdown keeps its §3.1
+encoding. The same controlled editor applies to a field on an item,
+record or operation input. A declaration selects a control through its
+type. Choice alternatives split at unquoted top-level `|`. Quote a
+code containing `|` or the separator phrase ` as `. A supported type needs no widget override.
+
+| Type | Control | JSON wire value |
+| --- | --- | --- |
+| `text`, `long text`, `url` | Single line, multiline, URL respectively | String, validated as declared |
+| `date` | Civil date control | `"2026-11-29"` |
+| `time` | Date and time control, with the declared time context | `"2026-11-29T09:00:00-05:00"` for an offset time, or `"2026-11-29T09:00:00"` for floating time |
+| `when` | Date or date-and-time mode with the corresponding control | Either date or time string. The date-only form carries no time or offset |
+| `choice` | Single selection in declaration order | Original choice string. A choice type may use `choice(todo as "To do"\|done as "Done")`. With no `as`, display the literal. Labels never alter codes |
+| `yes/no` | Boolean selection with an empty state for optional values | `true`, `false` or optional `null`. False never means empty |
+| `tags` | Repeated tag entry with slash hierarchy | Array of strings without `#`, such as `["work/now","home"]` |
+| `repeat` | Validated rule input | RRULE string without the `RRULE:` prefix, such as `"FREQ=WEEKLY;BYDAY=MO"` |
+| `number`, including units | Exact decimal entry. Show the unit in use | A base-ten decimal string, such as `"9007199254740993"`. Unit values on the wire are in the declared storage unit |
+| `money` | Exact amount and fixed currency label or explicit currency selection | The existing amount and currency string, such as `"12.50 EUR"`, including for fixed currency |
+| `duration`, `colour`, `place` | Duration entry, color control, coordinate/name controls | Validated duration string, `"#rrggbb"`, or `{"lat":"51.5","lon":"-0.12","name":"London"}` |
+| `link`, `file`, `person`, `record anchor` | Authorized item, file, person or record selection | Item UUID, checked stored-file link, person ID or host-issued anchor string respectively. A record-link input uses the canonical Markdown link (§8.1) |
+| Lists, including `dates`, `durations`, `links`, `people` and frontmatter `records(…)` | Repeated element editor or repeated field form | Array of values encoded by the element schema. Frontmatter record elements are objects with typed named fields |
+| `data` | No generated editor. Only owning plugin code changes it | Structured object. A declared numeric field inside a typed structure uses the same decimal encoding |
+
+Decimal strings have an optional minus sign, decimal digits, and an
+optional point followed by decimal digits. They carry at most 38
+coefficient digits and 18 fractional places (§4.1). Localized displays
+and decimal editors convert without binary floating point. The rule
+includes list elements, money amounts, formulas and totals. IDs and
+protocol counters have their own schema.
+
+One-off time edits carry the offset at the entered local time. Floating
+repeat times have no offset. A repeating event keeps its zone through
+its existing calendar time-zone mapping and grouped event fields. Show
+and edit that zone through that binding. The host validates date/time
+strings and the bound zone, including the offset for that instant.
+This projection adds no second zone setting. The basic rule editor
+preserves the civil schedule, completion origin and exception fields
+independently. A richer repeat editor is **OPEN** (§23).
 
 ### 3.2 Item YAML (review 10)
 
@@ -1025,9 +1181,11 @@ where`, `totals`, view columns, chart values and agent-rule conditions.
 
 ### 4.5 Time
 
-- **`today()`:** formulas with it re-run at midnight. On the server that is
-  the space's zone; a device shows its own and marks a difference as not
-  yet confirmed (review 24).
+- **`today()`:** each client supplies its civil date and time zone for
+  its query and live window. The host validates that context and
+  evaluates the same civil day. Refresh at the client's day boundary.
+  The 2026-11-29 decision records the standalone host's present UTC
+  behavior as implementation work.
 - **`now()`** may appear only as one side of a comparison whose other side
   does not contain `now()`. The formula re-runs when that comparison flips.
   Any other `now()` in a stored computed field is refused at install
@@ -1093,7 +1251,7 @@ stays and the new one is offered, as with sidebars (review 17).
 | --- | --- | --- |
 | list | `list: <column>…` | `list: payee, amount, next(repeat)` |
 | table | `table: <column>…` | `table: date, payee, amount` |
-| board | `board: <choice or yes/no field>`, or `board: <row condition>, <column condition>` (a matrix) | `board: status` · `board: priority in ("urgent", "high"), urgent` |
+| board | `board: <choice or yes/no field>`, or `board: <row condition>, <column condition>` (a matrix); a single-field board may have nested `move` bindings | `board: status` · `board: priority in ("urgent", "high"), urgent` |
 | gallery | `gallery: image\|preview\|<file field>, <column>…` | `gallery: image` |
 | calendar | `calendar: <time field>[ .. <time field>][, colour <field>]` | `calendar: start .. ends, colour calendar.colour` |
 | timeline | `timeline: <date field> .. <date field>` | `timeline: starts .. ends` |
@@ -1103,9 +1261,51 @@ stays and the new one is offered, as with sidebars (review 17).
 | compact | `compact: <column>…`, small: a widget, a carousel or a sidebar preview, laid out by its place | `compact: image` |
 | strip | `strip: <column>…`, a horizontal sequence of compact rows, including in a sidebar | `strip: title, people, unread` |
 
-- **A column** is a field or a formula (fifth set).
-- **Dropping into a board group** sets the field, or makes the group's
-  conditions true where they are equalities; otherwise it asks.
+- **A column** is a field or a formula. The compiler projects an ordered
+  column node with a view-scoped ID, header label, result type and
+  source. A field uses its declared name. A formula uses its declared
+  expression as its label unless the author gives `as "<label>"`.
+  Query and live results carry computed cells keyed by those IDs. A
+  table draws exactly those columns in order, even if the first is a
+  date or the kind has a separate row title. List, compact and strip
+  use the row roles and draw their declared columns as extra cells.
+  Use an empty column list to draw the row alone.
+- **Groups** have host-issued IDs stable for the same typed group in a
+  query and its live updates. The projection carries the typed group
+  key and label, count, and each row's complete membership ID list.
+  Use each membership once. Boolean `false`, text `"false"` and
+  empty remain distinct. A choice board uses declared choice order
+  and labels. A Boolean board uses localized No then Yes. An empty optional
+  grouping value uses its own host-labeled lane after declared values.
+  Lane memberships come from the board expression and have their own
+  view-scoped IDs. A separate collection `group:` still groups the
+  collection results.
+
+A board over one choice or yes/no field may bind destinations to
+declared item operations:
+
+```markdown
+views:
+  board: status
+    move "done": done
+    move "todo": reopen
+    move "doing": set status, input status
+```
+
+`move <typed lane value>: <operation>[, input <name>]` names one
+destination and one operation. Quote choice codes. Use `no`, `yes` or
+`empty` for the corresponding Boolean or empty lane. The empty value
+also works for an optional choice. With `input`, the compiler checks
+the named input accepts the lane value and the client supplies it.
+Other declared inputs use the normal action form. Without `input`,
+the operation owns the transition. Bind each destination once. An
+operation must accept the board item kind. A multi-kind board can
+move an item only where the destination names an operation for its
+kind. A condition or conflict can refuse
+a move. Invoke the checked operation, with the binding's inputs and
+required version, and place the row using the returned query/live
+membership. An unbound lane or matrix board has no lane move gesture.
+`drop:` remains for dropping onto the collection or sidebar entry.
 
 ### 5.3 `from:` sources
 
@@ -1381,7 +1581,7 @@ use is stamped with who used it.
 ```text
 slots:
   <slot>: single|many, <gives>, picked by person|space[, recommended <plugin>][, inputs <operation>][, label "<name>"]
-  <gives> = gives "<what>" | gives text <input>[, draft state.<key>][, quote <input>]
+  <gives> = gives "<what>" | gives text <input>[, draft state.<key>][, quote <input>][, pick <slot>]
 fills:
   <place>: frame <path>|operation <operation>|collection <id>[, as "<label>"]
   receive: url|text|file… -> operation <operation>
@@ -1389,7 +1589,8 @@ fills:
 
 ```markdown
 slots:
-  composer: single, gives text text, draft state.draft, quote quote, picked by person, recommended calternal-chat, inputs chats.send, label "Message"
+  composer: single, gives text text, draft state.draft, quote quote, pick harness, picked by person, recommended calternal-chat, inputs chats.send, label "Message"
+  harness: single, gives "chat and prompt", picked by person, label "Ask an agent"
 fills:
   kind [calternal-mail.messages] panel: frame frames/summary.html
   search: operation search archive, as "Mail archive"
@@ -1409,9 +1610,32 @@ fills:
   if present, names a per-person state key of compatible text type on
   the target kind. The quote clause, if present, names a record-link
   input in that schema. The selected readable record supplies its
-  host-issued link. The exact wire path for obtaining a link for an
-  existing record still needs implementation. Binding names refer
-  to the schema, which stays the single source of types.
+  host-issued link from the record projection (§23). Binding names
+  refer to the schema, which stays the single source of types.
+- **Composer and picker.** `inputs <operation>` is required for this
+  composer form. It identifies the exact target kind and typed input
+  schema. The selected composer filler is an exact qualified
+  operation, validated against that schema and target kind. `pick
+  <slot>` binds the one existing person-picked single operation slot
+  whose selection this gesture carries. With no binding the gesture
+  carries no picker selection. Resolve all IDs in the host catalogue.
+  On an item page offer its declared applicable composers by slot
+  ID and declared order. The person selects a labeled composer when
+  there is more than one. A recommendation identifies a suggested
+  filler. It grants no selection or call authority. Selection of one
+  composer never supplies a picker for another. Remaining required
+  inputs use the same typed form as another action. The call admits only the selected filler for
+  that gesture. Device or account memory of a pick is **OPEN** (§23).
+- **Draft and retry.** A draft without a state binding stays on the
+  device. Bound text uses the viewer key as recorded on 2026-11-29.
+  Scope local drafts and pending edits by viewer, space, item and
+  composer. Keep the submitted inputs (including quote and selected
+  filler) and request key together until the outcome is known.
+  Retrying delivery of that gesture replays exactly that submission.
+  Text changed after submission belongs to the next draft and survives
+  completion of the older send. Clear only the sent draft once its
+  append is confirmed. Cross-device edit conflict and recovery after a
+  terminal run are **OPEN** (§23).
 - **Slot and filler labels.** A slot can declare `label "<name>"`.
   The compiled catalog carries that label and preserves an optional
   filler `as "<label>"` as the filler's display label in both the slot
@@ -1590,10 +1814,10 @@ codes: `not-allowed`, `not-found`, `invalid`, `conflict`, `too-large`,
 
 | Call | Input | Output | Errors | Bound |
 | --- | --- | --- | --- | --- |
-| `s.declarations()` | `{}` | `{space, plugins}`: compiled reachable kinds, fields, operations and inputs, collections, sidebars, slots and fills | `not-allowed` | installed catalog |
-| `s.query(q)` | `{ from, where, sort, group, totals, fields, cursor }` or a qualified `collection` with pagination | `{ rows, totals, cursor }`; rows include viewer `state` and operation-name booleans in `when` | `not-allowed`, `invalid` | 200 rows a page |
-| `s.read(item)` | An item ID | `{ id, kind, fields, computed, state, when, edited, version, body, records }` | `not-found`, `not-allowed` | 32 MiB |
-| `s.write(changes, { preview? })` | A list of `add(kind, fields, body?)`, `change(item, fields?, body?, base?)`, `remove(item)`, `move(item, folder?, file?)`, `append record(item, record)`, `change record(item, anchor, record)`, `remove record(item, anchor)` | `{changes:[{id, version, anchor?, link?}]}` in input order; with `preview`, the plan for a confirm sheet | `invalid`, `conflict`, `not-allowed`, `too-large`, `limit` | 1,000 changes, 16 MiB; all or nothing |
+| `s.declarations()` | `{}` | `{space, plugins, navigation, capabilities}`: typed reachable declarations (§23) | `not-allowed` | installed catalog |
+| `s.query(q)` | `{ from, where, sort, group, totals, fields, cursor }` or a qualified `collection` with pagination | `{ rows, totals, cursor }`; rows include viewer `state`, action applicability, cells and group memberships (§23) | `not-allowed`, `invalid` | 200 rows a page |
+| `s.read(item)` | An item ID | `{ id, kind, fields, computed, state, actions, edited, version, body, records }` | `not-found`, `not-allowed` | 32 MiB |
+| `s.write(changes, { preview? })` | A list that may include `perform(item, operation, fields, base?)` (§23), or `add(kind, fields, body?)`, `change(item, fields?, body?, base?)`, `remove(item)`, `move(item, folder?, file?)`, `append record(item, record)`, `change record(item, anchor, record)`, `remove record(item, anchor)` | `{changes:[{id, version, anchor?, link?}]}` in input order; with `preview`, the plan for a confirm sheet | `invalid`, `conflict`, `not-allowed`, `too-large`, `limit` | 1,000 changes, 16 MiB; all or nothing |
 | `s.fetch(req, { secret?, sign-in? })` | An HTTP request to a declared destination | `{ status, headers, body }` | `not-allowed`, `unreachable`, `needs-sign-in`, `too-large`, `timeout` | 32 MiB, 60 s |
 | `s.connect(sign-in, item)` | An IMAP or SMTP sign-in for an item | The connection the server holds | `needs-sign-in`, `unreachable` | 1 per sign-in and item |
 | `s.notify(people, { item, template })` | People who may read the item; a declared template | `accepted`, whatever each person's mute (S21) | `not-allowed`, `limit` | 100 recipients |
@@ -1620,8 +1844,8 @@ one gesture and a retryable sequence across two effects.
 **Browser and live delivery.** The call route is
 `POST /v1/spaces/{space}/call`. See the [host call contract](../reviews/host-call-route-2026-11-27.md)
 for the request envelope and the implemented input subset. Both query
-rows and read metadata carry `state` and `when`. Clients draw the
-host-evaluated operation conditions. The host checks authorization again
+rows and read metadata carry `state` and host-evaluated action
+applicability (§23). The host checks authorization again
 on execution. The browser uses a Secure, HttpOnly, SameSite=Strict
 `__Host-calternal_session` cookie with `Path=/` and no Domain. The
 WebSocket checks the configured origin and authenticates from that cookie
@@ -1889,6 +2113,7 @@ for:
 space profile: <id>
 format: 1
 strip: <plugin>…
+open: <qualified sidebar>[, <qualified collection>]
 picks:
   <place>: <plugin>
 rights:
@@ -1910,6 +2135,7 @@ theme: <theme>
 space profile: family-money
 format: 1
 strip: calternal-money, calternal-tasks
+open: calternal-money:sidebars/money, calternal-money:collections/overview
 picks:
   shell panel: calternal-chat-claude-code
 rights:
@@ -1930,7 +2156,19 @@ theme: dusk
 - **It only tightens:** it raises roles and narrows rules, never widens
   them, and installs nothing itself.
 - **`first run`** runs once, when the Owner applies the profile, as the
-  Owner. It is the only first-run declaration.
+  Owner. It is the only first-run declaration for operations.
+- **`open`** declares the initial sidebar and optionally its initial
+  collection window. Both are resolved qualified references. If
+  supplied, the collection must be a static linked entry in that
+  sidebar. The host projects these IDs after filtering by the viewer's
+  current rights and available surfaces. An unavailable or omitted
+  sidebar leaves the shell at its space navigation, and an unavailable
+  or omitted collection leaves the sidebar with no initial window.
+  Use the first declared view of a reachable collection. Follow the
+  viewer's saved sidebar copy (§6). If that copy removed the specified
+  entry, the host supplies no initial window. Apply `open` at initial
+  entry to the space, without interrupting the current window on
+  catalogue refresh. Session resume policy is **OPEN** (§23).
 - **Not tightening** (S35):
   - a pick of a part that sends out needs the passkey (T7);
   - an updated profile is offered, never re-applied;
@@ -2037,11 +2275,12 @@ fields:
   added: date, default today
   remind: time
   site: = domain(url)
-row: title, site
+row: title title, subtitle site
 search: title, site, body
 operations:
   add: url, title
   mark read: set read = yes, when not read, swipe, primary
+    label: "Mark read"
 ---
 Links saved to read later. One file per link.
 ```
@@ -2056,7 +2295,7 @@ from: reading
 where: not read
 sort: added desc
 views:
-  list: title, site
+  list: []
 ---
 ```
 
@@ -2069,8 +2308,9 @@ format: 1
 from: reading
 sort: added desc
 views:
-  list: title, site
+  list: []
   board: read
+    move yes: mark read
 ---
 ```
 
@@ -2122,13 +2362,13 @@ export const remind = on.time("reading.remind", async (item, s) =>
 
 ## 18. Counts, and two ways to say one thing
 
-| Surface | Revision 10 |
+| Surface | Revision 11 |
 | --- | --- |
 | Line grammar | 10 line rules, 6 name rules and 9 expression rules |
 | Reserved words | 51 in five groups, plus 6 reserved plugin IDs |
-| Kind keys | 28 including body and separate `ical` and `vcard` keys |
+| Kind keys | 29 including body and separate `ical` and `vcard` keys |
 | Field flags | 8 including `badge` |
-| Operation line forms | 12 (3 in `extends:`), with one new nested key, `inputs`, on coded operations |
+| Operation line forms | 12 (3 in `extends:`), with optional `label` and `icon` children and coded `inputs` |
 | Field types | 25 entries including `record anchor`, plus 4 built-in item fields |
 | Functions | 25, with a new form of `count` |
 | Collection keys | 14 including body and `icon` |
@@ -2138,7 +2378,7 @@ export const remind = on.time("reading.remind", async (item, s) =>
 | Outside proofs | 2 beyond the mandatory token |
 | Host places | 12 |
 | Theme keys | 11; 6 palette roles |
-| Profile keys | 10 |
+| Profile keys | 11 including `open` |
 | Agent rule line forms | 3 |
 | Calls | 15 including `s.declarations`, counting `s.me`, `s.space` and `s.event` together as the context row |
 | Events | 6 |
@@ -2210,6 +2450,17 @@ Revision 7 adds six, all from the sixth set:
 10. **`assets/`** is the plugin folder for theme files.
 
 ## 21. Change list
+
+### Revision 11 (client declarations after R4)
+
+- Explicit row roles, exact table columns, ordered page sections and
+  profile navigation.
+- Typed forms and actions, choice labels, board transitions, record
+  variants and applicability.
+- Resolved composer, picker, quote and read-position bindings.
+- One typed catalogue and authorized projections for query, read and
+  live delivery. See §23 and the
+  [host and client checklists](../reviews/format-rev11-host-and-client-work-2026-11-29.md).
 
 ### Revision 10 (Chat-first implementation, sets 11–16)
 
@@ -2467,7 +2718,7 @@ together:
   start, end, all day, time zone
 checks:
   end = empty or end >= start, "An event ends after it starts"
-row: start, title
+row: title title, time start
 page: start, end, location, people, calendar, alert, body
 search: title, location, body
 ical: VEVENT
@@ -2528,7 +2779,7 @@ fields:
   time spent: = sum(from([calternal-calendar.events].task, logged).length)
 together:
   repeat, repeat from
-row: title, first date, priority
+row: title title, time first date, priority
 search: title, tags, body
 operations:
   add: title, scheduled, due, priority, tags, phrases
@@ -2572,7 +2823,7 @@ records:
   planned: yes/no, default no
   volume: = weight * reps
   e1rm: = weight * (1 + reps / 30)
-row: date, plan day, volume
+row: title plan day, time date, volume
 page: records(exercise, weight, reps, reserve), body
 operations:
   add: plan day, date
@@ -2759,18 +3010,20 @@ fixture edits once the corresponding parser and host changes land.
 
 | File and line | Change |
 | --- | --- |
-| [Chat `kinds/chats.md:13`](../../plugins-v2/calternal-chat/kinds/chats.md#L13) | Use `unread: = count(records after state.read through), badge`. The existing row already lists `unread`. |
-| [Chat `collections/pinned.md:9`](../../plugins-v2/calternal-chat/collections/pinned.md#L9) | Replace `compact: title, people, unread` with `strip: title, people, unread`. |
+| [Chat `kinds/chats.md:13`](../../plugins-v2/calternal-chat/kinds/chats.md#L13) | Use `unread: = count(records after state.read through), badge`. List `unread` once in `row: title title, leading people, unread`. |
+| [Chat `kinds/chats.md`](../../plugins-v2/calternal-chat/kinds/chats.md) | Bind `read position: state.read through` and use `page: records(mentions, attachments, quote quote)`. The cursor no longer needs a hidden `mark read` operation. |
+| [Chat `collections/pinned.md:9`](../../plugins-v2/calternal-chat/collections/pinned.md#L9) | Use `strip: []` to render the declared Chat row. |
 | [Chat `collections/archived.md:3`](../../plugins-v2/calternal-chat/collections/archived.md#L3), [Chat `sidebars/chat.md:10`](../../plugins-v2/calternal-chat/sidebars/chat.md#L10) | Add `icon: archive` after the collection title for all uses of the collection. To make it specific to this sidebar instead, append `, icon: archive` to the Archived entry. One declaration suffices. |
-| [Chat `plugin.md:9`](../../plugins-v2/calternal-chat/plugin.md#L9) | Use the composer declaration in §7.4. It references `chats.send` and binds the existing `text`, `state.draft` and `quote`. |
-| [Chat `plugin.md:10`](../../plugins-v2/calternal-chat/plugin.md#L10) | Add `label "Ask an agent"`. Add `inputs <local operation>` when there is a Chat-owned operation declaring the exact `chat` and `prompt` input pair. The current harness slot has no local schema it can reference. |
+| [Chat `plugin.md:9`](../../plugins-v2/calternal-chat/plugin.md#L9) | Use the composer declaration in §7.4. It references `chats.send` and binds `text`, `state.draft`, `quote` and the `harness` picker. |
+| [Chat `plugin.md:10`](../../plugins-v2/calternal-chat/plugin.md#L10) | Add `label "Ask an agent"`. Add `inputs <local operation>` when there is a Chat-owned operation declaring the exact `chat` and `prompt` input pair. Check the installed filler against its typed inputs. Keep the existing slot contract until that local schema is declared. |
 | [Claude Code `plugin.md:7`](../../plugins-v2/calternal-chat-claude-code/plugin.md#L7) and [line 11](../../plugins-v2/calternal-chat-claude-code/plugin.md#L11) | Replace the flat program line with a `programs:` block and `calternal-provider-claude-code: executable programs/calternal-provider-claude-code` when the bound file lands. Keep the existing `as "Claude Code"` on the fill and carry it through the host projection. |
 | [Claude Code `kinds/runs.md:10`](../../plugins-v2/calternal-chat-claude-code/kinds/runs.md#L10), [`operations.ts:4`](../../plugins-v2/calternal-chat-claude-code/operations.ts#L4) and [line 9](../../plugins-v2/calternal-chat-claude-code/operations.ts#L9) | Add `inputs:` beneath `start: code`, with `chat: link(calternal-chat.chats), required` and `prompt: link(calternal-chat.chats records), required`. Add `prompt: RecordLink` to the handler schema and use it as the first actor input. `start` remains targetless. |
 
 ## 22. Code and specification disagree
 
-This list compares the coordinator's decisions with `dev` at
-`32dc5517` and marks branch-only evidence separately.
+This historical list compares revision 10 decisions with `dev` at
+`32dc5517` and marks branch-only evidence separately. R4 records
+later implementation evidence. Revision 11 uses the work list in §23.
 
 | Area | Decision | Observed code or evidence |
 | --- | --- | --- |
@@ -2789,3 +3042,192 @@ Sources are the [coordinator's sets 11–16](../morning-2026-11-21.md#decided-by
 [host core findings](../reviews/host-core-findings-2026-11-27.md),
 [worker findings](../reviews/plugin-process-findings-2026-11-27.md),
 and [browser findings](../reviews/browser-chat-findings-2026-11-27.md).
+
+## 23. Typed client catalogue and review coverage
+
+### 23.1 Catalogue and data
+
+The compiler retains structured nodes and source order. The host
+resolves their references and projects them through `s.declarations`.
+The same IDs and value schemas apply to query, detail and live results.
+No consumer splits declaration strings, extracts qualifiers, derives
+labels from IDs, or chooses entries by the iteration order of a map.
+The catalogue carries declarations and availability. Query and read
+carry viewer state, current authorization and evaluated applicability.
+
+| Catalogue node | Required projection |
+| --- | --- |
+| Space | UUID, ordered app strip, initial sidebar ID or null, initial collection and view IDs or null, and authorized shell capabilities |
+| Plugin | ID, name, icon, ordered kinds, collections, sidebars and slots. Fill nodes carry the qualified slot and a discriminated operation, frame, collection or receive target |
+| Kind | Qualified ID, declared name, ordered typed item, record and state fields, resolved row roles, ordered page sections, protected fields, search scope, read-position binding or null, and ordered operations |
+| Field and input | ID, label, discriminated value type and type parameters including list element schema, choice code and label pairs, units, fixed currency or link target. Include requiredness, clearability, typed literal or contextual default and any explicit prefill source. Field labels default to their declared names |
+| Collection and view | Qualified collection ID, ordered typed sources, icon, title, ordered sort and views, grouping and totals. Each view carries its own scoped ID and type parameters. Table and row layouts carry ordered column IDs, labels, types and field sources or compiled formulas. A board carries ordered lanes with typed keys and resolved move bindings |
+| Sidebar | Qualified ID, title and ordered discriminated entries. Static links carry the qualified collection ID. Dynamic entries carry their resolved source, target and filter binding. Entry icon takes precedence over collection icon |
+| Operation | Qualified ID, label, icon or null, declared placements, ordered inputs, target scope (creation, item or record), and invocation binding. The binding states transport, item, record and body parameter names where applicable, writable fields, and when a base version is required. Expose condition results through data, never as client authorization code |
+| Slot | Qualified ID, cardinality, picking authority, label, recommendation and typed fillers. A composer adds its target kind, exact operation schema and filler references, text and optional draft, quote and picker bindings |
+
+Definition IDs use §1.3 and remain intact on the wire. A compact
+example of the structure follows. Other entries in the catalogue use
+the same typed nodes.
+
+```json
+{
+  "view": {
+    "id": "table-1",
+    "type": "table",
+    "columns": [
+      {"id":"c1","label":"due","valueType":{"type":"date"},"source":{"type":"field","id":"due"}},
+      {"id":"c2","label":"label","valueType":{"type":"text"},"source":{"type":"field","id":"label"}}
+    ]
+  },
+  "input": {
+    "id":"status",
+    "label":"status",
+    "required":true,
+    "clearable":false,
+    "valueType":{"type":"choice","options":[{"value":"todo","label":"To do"},{"value":"done","label":"Done"}]}
+  }
+}
+```
+
+Use ordered arrays wherever order affects rendering or input. Optional
+bindings are absent or null. A reachable declaration with missing
+runtime support carries availability `unavailable` and a caller-safe
+reason. An undeclared feature has no node. A declaration outside the
+viewer's rights is omitted without names, counts or diagnostics.
+Unsupported views may be represented inside an otherwise authorized
+collection. Clients leave those views unavailable rather than substituting
+a different view. The host uses the first declared view for initial
+navigation. If that view is unavailable, carry its availability and let
+the person select another declared view.
+
+The initial strip is the profile's ordered `strip` and any permitted
+existing personal customization. Discovery may list reachable sidebars
+even if the profile declares no strip or initial window. Use host-supplied
+space names and IDs. The client has no fixed Personal slot. Shell Share
+uses the existing host share capability and sheet (§8.1). Search uses the
+authorized collection or kind search scope (§2.16) or the declared search
+place (§7.4). Panels use the existing panel places. Supply each capability
+only where the host supports it and the person has access. Focus, motion,
+breakpoints and control dimensions belong to the platform renderer.
+The existing icon catalogue resolves known tokens. Unsupported icons
+leave the label visible.
+
+### 23.2 Invocation and live data
+
+A creation action gets applicability in its current kind and collection
+context. It needs no existing row. A query row carries the item ID,
+kind, version, readable values and viewer state, action applicability by qualified operation ID, and
+any view cells and group membership IDs. A group carries its ID,
+typed key and count. A key without a fixed schema uses
+`{"type":"yes/no","value":false}`, `{"type":"text","value":"false"}`
+or `{"type":"empty","value":null}`, for example. Every query page and
+live update uses the same ID for the same key in the subscription.
+Result counts and rendered rows use the same membership set.
+
+A page's record data is a tagged union:
+
+- `verified` carries item ID, anchor, writer, display author when
+  readable, receipt time, body string, typed record values and
+  host-evaluated actions. The host supplies a canonical link only
+  when readable and a bounded plain-text excerpt when one exists.
+  Its quote-preview result is bound to the selected records section.
+- `outside` carries only a host-issued display identity. Draw localized
+  outside-record status. It conveys no trusted author, time, body,
+  canonical record link, excerpt or executable record action.
+
+Quote is a composer affordance when the active composer has a quote
+binding and the record has a readable canonical link and an excerpt.
+The link, rather than the excerpt, is submitted. The host resolves
+it again and validates the target type and access. An empty body can
+lack an excerpt. A readable preview may remain valid when its linked
+item is absent from the loaded window. Unreadable previews carry no
+content or target identity.
+
+An applicability map contains `{"allowed":true}` or
+`{"allowed":false}` per evaluated operation. A false result may carry
+a caller-safe explanation. Omission means unevaluated or unavailable.
+The host derives these results from the same rights, time, version,
+item, record, state and host support used by execution. It evaluates
+record conditions for each record. It never trusts client ownership
+tests or elapsed time. An eligible action may still fail after a
+concurrent change. Keep the loaded form on conflict and surface the
+host error.
+
+Use `s.write` for storage built-ins with their projected target and
+input schema. Named item assignments use the checked write route,
+for example:
+
+```json
+{"changes":[{"op":"perform","item":"<item UUID>","operation":"calternal-tasks.tasks.done","fields":{},"base":42}]}
+```
+
+The base value has the same wire type as the loaded version. Only
+`ask` values belong in `fields`. Viewer-state operations use the
+projected state invocation and host condition checks. Record
+built-ins pass the checked item and anchor using the record write
+form. Coded operations use `s.call` with the exact operation ID and
+schema-bound target inputs. Open operations use the declared
+condition through the host's checked open path. Timer operations use
+their declared trigger. Unsupported paths carry unavailable status.
+All surfaces use the same invocation schema, including a board drop
+and any primary action.
+
+Send and start use the existing request key and committed append
+receipt (§8.1). If the client loses the response or the start fails
+while the original gesture is retryable, repeat the original
+operation, selected filler and inputs under the same key. The host
+reports `pending`, `committed` or `failed` for the gesture. A failed
+result can still carry the committed append receipt. A result that
+started a run carries its run ID. The result carries whether the
+original key is still retryable. This contract does not authorize a new run after a
+terminal result. Run status and Stop use the host run ID and current
+rights. Discard a stale result if its window was revoked. Handle
+per-subscription errors and close and clear affected windows and
+cached data on rights loss. Keep live windows Owner-only until all
+supported clients enforce this. Sign-out retains its separate reset
+path (§8.1).
+
+### 23.3 What each review gap uses
+
+| Review gap | Declaration or projection that supplies it |
+| --- | --- |
+| Chat sidebar icons and view | Existing collection and entry `icon` and ordered `views`, including `strip`. No six-row data cap or inferred list view |
+| Chat row roles and accessibility, R4-11 | Explicit `row` roles. Existing numeric `badge` flag and field name. Table uses only `table` columns. An explicit empty Add list stays empty |
+| Chat composer, picker, quote and retry, R4-8 | Existing `gives`, `inputs`, draft and quote bindings, slot `label` and filler `as`. Add `pick` to bind one slot. Reuse the original typed call and request key for retry |
+| Chat opening and sidebar customizations | Existing profile `strip` and sidebar personal copy. Add profile `open` for initial navigation. Existing `first run` remains an operation |
+| R4-7 and second-app grouping | Existing grouping expression and typed key. Project every membership. Let the host issue its IDs |
+| R4-9 | Add `read position` to name the one tracking key. An ordinary anchor alone supplies no tracking |
+| R4-10 and second-app boards | Existing field schema supplies choice/Boolean keys. Choice `as` supplies custom labels. Add `move` bindings to reuse declared transitions and their conditions |
+| Chat forms and actions, second-app forms, R4-13 | Existing operation arguments, typed `inputs`, `ask`, field defaults, `when`, `together` and placements. Add reusable operation labels, icons and explicit coded prefill. Project exact value schemas |
+| Chat transcript, R4-12 and R4-16 | Existing ordered `page` and record fields. Add the records section's `quote` display binding. Project author display names, record variants, readable links and per-record applicability |
+| Chat user intent and live status | Existing gesture keys, run IDs and live channel. Add host outcome and access-loss projection where absent. Revocation already has an owner decision |
+| Chat typed projection and generated clients | Existing compiler owns parsing. Project typed ordered nodes, availability and exact values. A program uses the existing bound program and classified asset admission rules |
+| Chat shell features | Existing shell capabilities, space membership, declared search scopes and slot places. No inert Share button, invented panel, fixed space or implicit search target |
+| Second-app time and repeat lifecycle | Existing time and repeat vocabulary. Apply the 2026-11-29 civil time and one-item repeat decisions. Runtime rollover, timed outbound notification delivery and cross-note writes have separate work and admission gates |
+
+### 23.4 Decisions for the coordinator and owner
+
+The mechanics above use the compact catalogue and retain the prior
+decisions. The following product choices are **OPEN**. The
+[implementation checklists](../reviews/format-rev11-host-and-client-work-2026-11-29.md#owner-decisions)
+give examples, costs and recommendations for the coordinator. They
+cover startup resume, remembered picker choices, draft conflict,
+terminal-run restart, and richer presentation policy. Approval for
+programs and outbound data stays with the Owner. Access-loss behavior,
+civil time and the repeat lifecycle follow the decisions of
+2026-11-29.
+
+### 23.5 Simplification opportunities
+
+- One ordered page entry union covers ordinary fields, Markdown,
+  records and other declared surfaces. A separate transcript page
+  type would duplicate layout and bypass declared sections.
+- One schema drives editing, generated help and action dispatch.
+  Per-widget grammars, field-name heuristics and a special board
+  status write would duplicate data already held by the operation.
+- One composer gesture carries its typed operation, selected slot
+  and retry key. Separate retry input discovery and app-specific
+  picker defaults would add a second source of authority.
+- Keep one initial profile target and one set of viewer-resolved
+  IDs. Per-plugin startup flags would need a priority rule.
