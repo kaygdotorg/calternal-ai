@@ -1,13 +1,13 @@
 //! Per-space ledger, declaration cache and publication recovery.
 use crate::declarations::{self, Collection, Fields, Kind, Plugin};
 use crate::worker_calls::InstalledCode;
-use crate::{Call, decode, identity, internal};
+use crate::{identity, internal};
 use calternal_fsio::DataLock;
 use calternal_fsio::beneath::Folder;
 use calternal_types::{AccountId, Actor, Error, ErrorCode, Result, SpaceId};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
+mod calls;
 mod maintenance;
 pub(crate) use maintenance::Receipt;
 
@@ -377,68 +378,6 @@ impl Space {
             Ok(())
         } else {
             Err(Error::not_found("Item or kind was not found."))
-        }
-    }
-
-    fn check_actor(&self, actor: &Actor) -> Result<()> {
-        if let Some(
-            calternal_types::Via::Plugin { plugin } | calternal_types::Via::Run { plugin, .. },
-        ) = &actor.via
-            && !self.plugins.contains_key(plugin)
-        {
-            return Err(Error::forbidden("The calling plugin is unavailable."));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn prepare_write(
-        &self,
-        actor: &Actor,
-        call: Call,
-    ) -> Result<crate::write::PreparedWrite> {
-        self.check_actor(actor)?;
-        crate::write::prepare(self, actor, decode(call.input)?, call.idempotency_key)
-    }
-
-    pub(crate) fn write_call(
-        &mut self,
-        actor: &Actor,
-        call: Call,
-    ) -> Result<crate::write::Written> {
-        let prepared = self.prepare_write(actor, call)?;
-        crate::write::write(self, actor, prepared)
-    }
-
-    pub(crate) fn call(&mut self, actor: &Actor, call: Call) -> Result<Value> {
-        if call.call == "s.write" {
-            return Ok(self.write_call(actor, call)?.value);
-        }
-        self.check_actor(actor)?;
-        match call.call.as_str() {
-            "s.me" => Ok(json!({"id":actor.account,"role":"owner"})),
-            "s.space" => Ok(json!({"id":self.id})),
-            "s.declarations" => Ok(if actor.via.is_none() {
-                self.browser_catalog
-                    .get_or_init(|| declarations::browser::describe(self, actor))
-                    .clone()
-            } else {
-                declarations::browser::describe(self, actor)
-            }),
-            "s.refusals.set" => self.set_refusal(actor, call.input),
-            "s.query" => crate::query::query(self, actor, decode(call.input)?),
-            "s.read" => crate::query::read(self, actor, decode(call.input)?),
-            "s.state" => {
-                crate::query::state(self, actor, decode(call.input)?, call.idempotency_key)
-            }
-            "index.rebuild" if actor.via.is_none() => {
-                self.rebuild()?;
-                Ok(json!({"items":self.rows.len()}))
-            }
-            name if self.coded(name).is_ok() => Err(Error::unavailable(
-                "Coded operations require an isolated asynchronous worker.",
-            )),
-            name => crate::query::open_extension(self, actor, name, &call.input)?
-                .ok_or_else(|| Error::forbidden("Call is unavailable.")),
         }
     }
 

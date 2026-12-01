@@ -567,7 +567,7 @@ async fn foreign_kind_viewer_state_is_absent_from_reads_queries_and_matching() {
         f.call(
             f.owner.into(),
             "s.state",
-            json!({"op":"set","item":item,"key":key,"value":value}),
+            json!({"op":"set","item":item,"key":key,"value":value,"base":(key == "draft").then_some(0)}),
             None,
         )
         .await
