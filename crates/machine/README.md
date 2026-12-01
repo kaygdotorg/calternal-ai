@@ -133,8 +133,11 @@ simultaneous tunnels sharing a 2 GiB transfer budget. Each tunnel has a
 Real sign-in is an opt-in development mode for one account, space and trusted
 installed program. The operator supplies one private credential file and a full
 local image ID. The machine copies the checked file into private run storage,
-mounts the copy read-only and removes it with the run. The fake image tests
-use a synthetic credential file.
+mounts the seed read-only and removes it with the run. The provider works
+on a writable copy inside the bounded home. After termination, the machine
+imports only a changed private credential file, using an atomic replacement.
+The operator profile lock spans seed selection and import to serialize
+one-time token refreshes. The fake image tests use synthetic credentials.
 Executable program bindings are supported. Image bindings return an explicit
 unsupported error.
 

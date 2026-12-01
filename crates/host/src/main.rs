@@ -45,13 +45,24 @@ async fn main() -> CliResult<()> {
     match (command.as_str(), rest) {
         ("serve", [address, bundles @ ..]) => {
             let host = host.with_plugin_sources(plugin_sources(bundles)?);
-            let (host, _engine) = attach_runs(host, &root).await?;
+            let (host, engine) = attach_runs(host, &root).await?;
             let app = calternal_host::browser::router(host, config);
-            axum::serve(
-                tokio::net::TcpListener::bind(address).await?,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await?;
+            let listener = tokio::net::TcpListener::bind(address).await?;
+            let served = async {
+                axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                )
+                .await
+            };
+            let result = tokio::select! {
+                result = served => result,
+                () = dev::shutdown() => Ok(()),
+            };
+            if let Some(engine) = engine {
+                engine.cleanup().await?;
+            }
+            result?;
         }
         ("install", [owner, space, directory, flags @ ..])
             if flags.is_empty() || flags == ["--official"] =>
@@ -124,12 +135,17 @@ async fn open_host(root: PathBuf, config: &AuthConfig) -> CliResult<(Host, Auth)
 }
 
 struct RunningEngine {
+    host: Arc<Host>,
     backend: Arc<PodmanBackend>,
     _lock: calternal_fsio::DataLock,
 }
 
 impl RunningEngine {
     async fn cleanup(self) -> CliResult<()> {
+        self.host
+            .drain_runs()
+            .await
+            .map_err(|error| error.message)?;
         self.backend.initialize().await?;
         Ok(())
     }
@@ -141,16 +157,24 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
         Ok::<_, String>(Arc::new(host))
     })
     .await??;
-    let [real_image, account, space, program, credential] = [
+    let [real_image, account, space, program, credential, home_file] = [
         "CALTERNAL_REAL_RUN_IMAGE",
         "CALTERNAL_RUN_SIGN_IN_ACCOUNT",
         "CALTERNAL_RUN_SIGN_IN_SPACE",
         "CALTERNAL_RUN_SIGN_IN_PROGRAM",
         "CALTERNAL_RUN_SIGN_IN_FILE",
+        "CALTERNAL_RUN_SIGN_IN_HOME_FILE",
     ]
     .map(std::env::var_os);
-    let (image, sign_in) = match (real_image, account, space, program, credential) {
-        (Some(image), Some(account), Some(space), Some(program), Some(credential)) => {
+    let (image, sign_in) = match (real_image, account, space, program, credential, home_file) {
+        (
+            Some(image),
+            Some(account),
+            Some(space),
+            Some(program),
+            Some(credential),
+            Some(home_file),
+        ) => {
             let image = image
                 .into_string()
                 .map_err(|_| "Invalid real run image ID.")?;
@@ -170,10 +194,18 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
                 .map_err(|_| "Invalid run sign-in program.")?;
             (
                 image,
-                Some((account, space, program, PathBuf::from(credential))),
+                Some((
+                    account,
+                    space,
+                    program,
+                    PathBuf::from(credential),
+                    home_file
+                        .into_string()
+                        .map_err(|_| "Invalid run-home credential path.")?,
+                )),
             )
         }
-        (None, None, None, None, None) => match std::env::var("CALTERNAL_RUN_IMAGE") {
+        (None, None, None, None, None, None) => match std::env::var("CALTERNAL_RUN_IMAGE") {
             Ok(image) => (image, None),
             Err(std::env::VarError::NotPresent) => {
                 host.start_maintenance();
@@ -183,7 +215,7 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
         },
         _ => {
             return Err(
-                "Configure the real run image ID and all four run sign-in settings.".into(),
+                "Configure the real run image ID and all five run sign-in settings.".into(),
             );
         }
     };
@@ -206,8 +238,8 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
     let lock = tokio::task::spawn_blocking(move || calternal_fsio::DataLock::acquire(&lock_root))
         .await??;
     let mut backend = PodmanBackend::new("podman", root, &image);
-    if let Some((account, space, program, credential)) = sign_in {
-        backend = backend.with_run_sign_in(account, space, program, credential)?;
+    if let Some((account, space, program, credential, home_file)) = sign_in {
+        backend = backend.with_run_sign_in(account, space, program, credential, &home_file)?;
     }
     if let Some(cidrs) = std::env::var_os("CALTERNAL_RUN_EGRESS_EXCLUDE") {
         backend = backend.with_run_egress_exclusions(
@@ -221,8 +253,9 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
     let host = host.with_podman_runs(backend.clone(), image);
     host.start_maintenance();
     Ok((
-        host,
+        host.clone(),
         Some(RunningEngine {
+            host,
             backend,
             _lock: lock,
         }),

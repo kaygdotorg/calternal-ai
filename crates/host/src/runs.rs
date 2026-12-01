@@ -260,6 +260,11 @@ impl Host {
         self
     }
 
+    /// Stop the configured runner and wait for its sign-in write-back and teardown.
+    pub async fn drain_runs(&self) -> Result<()> {
+        self.run_service()?.drain().await.map_err(run_error)
+    }
+
     pub(crate) async fn run_stop(
         self: Arc<Self>,
         actor: Actor,

@@ -134,8 +134,17 @@ package downloads and Claude Code sign-in refresh for both image variants.
 
 The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
 the checked sign-in file from the read-only seed mount into a private,
-writable file under `$HOME/.claude`. The home and its copy disappear at
-container removal. The operator file stays private.
+writable file under `$HOME/.claude`. The host keeps a descriptor for the
+bounded tmpfs. The smoke configures `.claude/.credentials.json` through
+`CALTERNAL_RUN_SIGN_IN_HOME_FILE`. After exit, Stop or orderly host shutdown,
+the host reads only that configured file after terminating the process family. A changed,
+bounded JSON credential is atomically saved to the operator file with private
+permissions. The home and other files disappear at container removal.
+
+The host holds the operator profile lock from seed read through write-back.
+Overlapping starts for that profile wait up to two seconds, then return busy
+if the running chat still holds the sign-in. A later run reads the latest
+stored seed. An operator renewal should happen with the runner stopped.
 
 The smoke explicitly calls Stop after it confirms the saved reply. Stop kills
 the run's PID namespace so child processes cannot outlive it. Podman exec
@@ -173,8 +182,8 @@ to the guest's outer packets. Traffic inside a tunnel that the guest built
 with its own identity stays inside that tunnel. Run the same listener
 tests and public UDP check before enabling a microVM network.
 
-Persistent workspace and sign-in storage are part of the microVM work.
-The rootless preview uses an ephemeral home.
+Persistent workspaces are part of the microVM work. The rootless preview
+keeps the credential file across runs with an ephemeral home.
 
 ## Browser verification
 

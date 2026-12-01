@@ -14,7 +14,7 @@ pub(super) async fn monitor_run(
 ) {
     let mut sequence = 0_u64;
     let mut log_open = true;
-    let info = loop {
+    let mut info = loop {
         match events.recv().await {
             Some(OutputEvent::Exit(info)) => break info,
             Some(OutputEvent::Data(stream, bytes)) if log_open => {
@@ -41,6 +41,9 @@ pub(super) async fn monitor_run(
         Ok(Ok(()))
     ) {
         eprintln!("harness run {run_id} process cleanup failed");
+    } else if let Err(error) = resources.sandbox.finish_sign_in().await {
+        eprintln!("harness run {run_id} sign-in write-back failed");
+        info.error = Some(error.0);
     }
     exit.send_replace(Some(info.clone()));
     if let Some(service) = service.upgrade() {

@@ -19,11 +19,18 @@ use crate::{
     },
     protocol::{ExitInfo, HarnessSandbox, Limits, ProviderLoginScope, SandboxSpec, Stream},
     sandbox::{
-        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError, podman::PodmanBackend,
+        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError,
+        podman::{PodmanBackend, PodmanSandbox},
     },
 };
 use calternal_types::{Actor, MAX_FRAME_BYTES, SpaceId};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::{Mutex, RwLock, mpsc, watch};
 use uuid::Uuid;
 
@@ -183,6 +190,7 @@ struct RunServiceInner {
     dialer: Arc<dyn EgressDialer>,
     runs: RwLock<std::collections::HashMap<Uuid, Arc<RunState>>>,
     permits: Arc<tokio::sync::Semaphore>,
+    draining: AtomicBool,
 }
 
 struct RunState {
@@ -196,7 +204,7 @@ struct RunState {
 }
 
 struct RunResources {
-    sandbox: Arc<dyn Sandbox>,
+    sandbox: Arc<PodmanSandbox>,
     proxy: Mutex<Option<ConnectProxy>>,
     directory: RunDirectory,
     _permit: tokio::sync::OwnedSemaphorePermit,
@@ -214,7 +222,7 @@ impl RunResources {
     }
 }
 
-async fn cleanup_sandbox(id: Uuid, sandbox: &dyn Sandbox) {
+async fn cleanup_sandbox(id: Uuid, sandbox: &PodmanSandbox) {
     for attempt in 1..=2 {
         if matches!(
             tokio::time::timeout(CLEANUP_LIMIT, sandbox.stop()).await,
@@ -278,6 +286,7 @@ impl RunService {
                 dialer,
                 runs: RwLock::new(std::collections::HashMap::new()),
                 permits: Arc::new(tokio::sync::Semaphore::new(MAX_RUNS)),
+                draining: AtomicBool::new(false),
             }),
         }
     }
@@ -311,6 +320,9 @@ impl RunService {
         let permit = Arc::clone(&self.inner.permits)
             .try_acquire_owned()
             .map_err(|_| RunError::Capacity)?;
+        if self.inner.draining.load(Ordering::Acquire) {
+            return Err(RunError::Capacity);
+        }
         let plugin_root = tokio::fs::canonicalize(&request.program.plugin_root).await?;
         let candidate =
             tokio::fs::canonicalize(plugin_root.join(&request.program.relative_path)).await?;
@@ -383,6 +395,11 @@ impl RunService {
                 return Err(RunError::Sandbox(error));
             }
         };
+        if self.inner.draining.load(Ordering::Acquire) {
+            cleanup_sandbox(run_id, sandbox.as_ref()).await;
+            cleanup_proxy(run_id, proxy).await;
+            return Err(RunError::Capacity);
+        }
         let relative = request
             .program
             .relative_path
@@ -441,7 +458,7 @@ impl RunService {
         });
         {
             let mut runs = self.inner.runs.write().await;
-            if runs.contains_key(&run_id) {
+            if self.inner.draining.load(Ordering::Acquire) || runs.contains_key(&run_id) {
                 drop(runs);
                 resources.cleanup(run_id).await;
                 return Err(RunError::Task);
@@ -531,6 +548,29 @@ impl RunService {
             .cloned()
             .ok_or(RunError::NotActive)?;
         Self::terminate_state(&state).await
+    }
+
+    /// Fence new runs, terminate active families, and wait for their cleanup,
+    /// including any credential write-back, before the operator sweeps the engine.
+    pub async fn drain(&self) -> Result<(), RunError> {
+        self.inner.draining.store(true, Ordering::Release);
+        let runs: Vec<_> = self.inner.runs.read().await.values().cloned().collect();
+        let stopped =
+            futures_util::future::join_all(runs.iter().map(|state| Self::terminate_state(state)))
+                .await;
+        drop(runs);
+        for result in stopped {
+            result?;
+        }
+        let permits = tokio::time::timeout(
+            CLEANUP_LIMIT,
+            self.inner.permits.acquire_many(MAX_RUNS as u32),
+        )
+        .await
+        .map_err(|_| RunError::StopTimeout)?
+        .map_err(|_| RunError::Task)?;
+        drop(permits);
+        Ok(())
     }
 
     async fn terminate_state(state: &RunState) -> Result<(), RunError> {

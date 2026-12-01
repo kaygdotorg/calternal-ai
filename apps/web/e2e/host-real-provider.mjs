@@ -52,6 +52,7 @@ async function smoke() {
           CALTERNAL_RUN_SIGN_IN_SPACE: bound.space,
           CALTERNAL_RUN_SIGN_IN_PROGRAM: "calternal-chat-claude-code.calternal-provider-claude-code",
           CALTERNAL_RUN_SIGN_IN_FILE: path.join(signIn, ".credentials.json"),
+          CALTERNAL_RUN_SIGN_IN_HOME_FILE: ".claude/.credentials.json",
         }),
       },
       stdio: ["ignore", "pipe", "pipe"],

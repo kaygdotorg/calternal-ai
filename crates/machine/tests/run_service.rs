@@ -360,7 +360,13 @@ exec podman "$@"
     let (request, actor) = request();
     let qualified = "calternal-chat-claude-code.calternal-provider-claude-code";
     let backend = PodmanBackend::new(&engine, root.path(), image())
-        .with_run_sign_in(actor.account, request.space, qualified.into(), credential)
+        .with_run_sign_in(
+            actor.account,
+            request.space,
+            qualified.into(),
+            credential,
+            ".claude/.credentials.json",
+        )
         .unwrap();
     let service = make_service(Arc::new(backend), "127.0.0.1:9".parse().unwrap());
     for (account, space, other_program) in [
@@ -406,7 +412,7 @@ exec podman "$@"
                test ! -L /home/agent/.claude/.credentials.json
                test "$(stat -c %a /home/agent/.claude/.credentials.json)" = 600
                test "$(cat /home/agent/.claude/.credentials.json)" = 'test fixture'
-               printf changed >> /home/agent/.claude/.credentials.json
+               printf '{"changed":true}' > /home/agent/.claude/.credentials.json
                test "$(cat /run/calternal-provider-login/.credentials.json)" = 'test fixture'
                test ! -e /run/calternal-provider-login/unrelated
                ! printf changed >> /run/calternal-provider-login/.credentials.json
@@ -433,7 +439,12 @@ exec podman "$@"
         "Egress: refused"
     );
     service.stop(run.id, &actor).await.unwrap();
-    let _ = run.wait_exit().await;
+    assert!(run.wait_exit().await.error.is_some());
+    service.drain().await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(profile.path().join(".credentials.json")).unwrap(),
+        "rotated synthetic fixture"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -493,3 +504,6 @@ async fn startup_sweeps_owned_run_artifacts() {
     assert!(!leftover.exists());
     assert!(outside.exists());
 }
+
+#[path = "run_service/sign_in_rotation.rs"]
+mod run_sign_in_rotation;

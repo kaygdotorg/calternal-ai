@@ -145,7 +145,7 @@ fn write_code(path: PathBuf, code: String) -> std::io::Result<()> {
     calternal_fsio::write_atomic_mode(&path, code.as_bytes(), 0o600)
 }
 
-async fn shutdown() {
+pub(super) async fn shutdown() {
     #[cfg(unix)]
     if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {
