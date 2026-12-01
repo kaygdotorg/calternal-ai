@@ -9,7 +9,7 @@
    * Zero custom shell markup or CSS; zero hardcoded plugin, kind, or field names.
    */
   import { onDestroy, onMount, untrack } from "svelte";
-  import { applyScheme, currentScheme, Grip, Toasts, type MenuItem } from "@calternal/ui";
+  import { applyScheme, currentScheme, Grip, Toasts, type MenuItem, type ReplyPart } from "@calternal/ui";
   import {
     AppStrip,
     Canvas,
@@ -42,7 +42,7 @@
     findKind,
     shownCollections,
   } from "./hostLive";
-  import { createRunController, type ItemRunState } from "./hostRuns";
+  import { createRunController, type ItemRunState, type PendingSend } from "./hostRuns";
   import {
     buildAddSheet,
     buildEditItemSheet,
@@ -95,6 +95,9 @@
   let recordsByItem = $state<Record<string, RecordData[]>>({});
   let itemErrors = $state<Record<string, string>>({});
   let runsByItem = $state<Record<string, ItemRunState>>({});
+  let pendingSends = $state<PendingSend[]>([]);
+  let entryKeys = $state<Record<string, string>>({});
+  let replyParts = $state<Record<string, ReplyPart[]>>({});
   let sheet = $state<SheetConfig | null>(null);
 
   const collectionRows = $derived<Record<string, RowData[]>>(
@@ -132,7 +135,7 @@
     setCollectionResults: (next) => (collectionResults = next),
     getCollectionErrors: () => collectionErrors,
     setCollectionErrors: (next) => (collectionErrors = next),
-    onRecordsUpdated: (itemId, recs) => runCtrl.maybeClearCompletedRun(itemId, recs),
+    onRecordsUpdated: (itemId, recs) => runCtrl.onRecords(itemId, recs),
     onItemInvalidated: (itemId) => runCtrl.clearItemRun(itemId),
   });
 
@@ -142,6 +145,12 @@
     getPlugins: () => plugins,
     getRuns: () => runsByItem,
     setRuns: (next) => (runsByItem = next),
+    getPending: () => pendingSends,
+    setPending: (next) => (pendingSends = next),
+    getEntryKeys: () => entryKeys,
+    setEntryKeys: (next) => (entryKeys = next),
+    getReplyParts: () => replyParts,
+    setReplyParts: (next) => (replyParts = next),
     getRecords: (itemId) => recordsByItem[itemId] ?? [],
   });
 
@@ -517,6 +526,9 @@
               {recordsByItem}
               {itemErrors}
               {runsByItem}
+              {pendingSends}
+              {entryKeys}
+              {replyParts}
               findCollection={lookupCollection}
               findKind={lookupKind}
               onsearch={setCollectionSearch}

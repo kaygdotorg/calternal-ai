@@ -4,6 +4,7 @@
    * Separated from `HostApp.svelte` so shell layout and window content stay cleanly modular.
    */
   import type { Win } from "@calternal/canvas-shell";
+  import type { ReplyPart } from "@calternal/ui";
   import { hostCall } from "./client";
   import {
     kindHasRecords,
@@ -15,7 +16,7 @@
   import HostCollection from "./HostCollection.svelte";
   import HostItemPage from "./HostItemPage.svelte";
   import HostRecords from "./HostRecords.svelte";
-  import type { ItemRunState } from "./hostRuns";
+  import type { ItemRunState, PendingSend } from "./hostRuns";
   import type {
     CollectionDecl,
     ItemDetail,
@@ -40,6 +41,9 @@
     recordsByItem,
     itemErrors,
     runsByItem,
+    pendingSends,
+    entryKeys,
+    replyParts,
     findCollection,
     findKind,
     onsearch,
@@ -68,6 +72,9 @@
     recordsByItem: Record<string, RecordData[]>;
     itemErrors: Record<string, string>;
     runsByItem: Record<string, ItemRunState>;
+    pendingSends: PendingSend[];
+    entryKeys: Record<string, string>;
+    replyParts: Record<string, ReplyPart[]>;
     findCollection: (qualified: string) => CollectionDecl | null;
     findKind: (qualified: string) => KindDecl | null;
     onsearch: (cid: string, query: string) => void;
@@ -124,28 +131,33 @@
     <p class="err" role="alert">{itemErrors[win.ref]}</p>
   {:else if row && kind}
     {#if kindHasRecords(kind)}
-      <HostRecords
-        {row}
-        {kind}
-        {plugins}
-        records={recordsByItem[row.id] ?? []}
-        viewerId={session.account}
-        composer={comp}
-        pickerSlot={picker}
-        activeRun={runsByItem[row.id] ?? null}
-        onsend={(body, quote, filler, key) => onsend(row, kind, body, quote, filler, key)}
-        onstoprun={() => onstoprun(row.id)}
-        onretryrun={() => onretryrun(row.id)}
-        ondismissrun={() => ondismissrun(row.id)}
-        onmarkread={readStateKey
-          ? (anchor) => {
-              if (row.state?.[readStateKey] === anchor) return;
-              void hostCall(session, "s.state", { op: "set", item: row.id, key: readStateKey, value: anchor }).catch(() => {});
-            }
-          : undefined}
-        oneditrecord={(rec) => oneditRecord(row.id, rec)}
-        onremoverecord={(rec) => onremoveRecord(row.id, rec)}
-      />
+      {#key row.id}
+        <HostRecords
+          {row}
+          {kind}
+          {plugins}
+          records={recordsByItem[row.id]}
+          viewer={{ account: session.account, name: session.name }}
+          composer={comp}
+          pickerSlot={picker}
+          run={runsByItem[row.id] ?? null}
+          pending={pendingSends.filter((p) => p.itemId === row.id)}
+          {replyParts}
+          {entryKeys}
+          onsend={(body, quote, filler, key) => onsend(row, kind, body, quote, filler, key)}
+          onstoprun={() => onstoprun(row.id)}
+          onretryrun={() => onretryrun(row.id)}
+          ondismissrun={() => ondismissrun(row.id)}
+          onmarkread={readStateKey
+            ? (anchor) => {
+                if (row.state?.[readStateKey] === anchor) return;
+                void hostCall(session, "s.state", { op: "set", item: row.id, key: readStateKey, value: anchor }).catch(() => {});
+              }
+            : undefined}
+          oneditrecord={(rec) => oneditRecord(row.id, rec)}
+          onremoverecord={(rec) => onremoveRecord(row.id, rec)}
+        />
+      {/key}
     {:else}
       <HostItemPage
         {row}

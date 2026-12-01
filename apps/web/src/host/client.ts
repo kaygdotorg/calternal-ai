@@ -16,6 +16,7 @@ import type {
   RecordData,
   RowData,
   RunLogChunk,
+  RunTerminal,
   SessionInfo,
   SpaceDeclarations,
 } from "./types";
@@ -358,7 +359,7 @@ interface RunLogListener {
   kind: "run_log";
   run: string;
   offset: number;
-  onBatch: (chunks: RunLogChunk[], offset: number, stopped: boolean) => void;
+  onBatch: (chunks: RunLogChunk[], offset: number, stopped: boolean, terminal: RunTerminal | null) => void;
   onError: (code: string, message: string) => void;
 }
 
@@ -463,7 +464,7 @@ export class LiveClient {
         const sub = this.subs.get(frame.sub);
         if (sub?.kind === "run_log" && frame.run === sub.run) {
           sub.offset = frame.offset;
-          sub.onBatch(frame.chunks, frame.offset, frame.stopped);
+          sub.onBatch(frame.chunks, frame.offset, frame.stopped, frame.terminal ?? null);
         }
         return;
       }

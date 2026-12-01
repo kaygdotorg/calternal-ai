@@ -29,7 +29,7 @@ export function formatClock(at: string | number | null | undefined): string {
   if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(d);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /**
@@ -63,18 +63,16 @@ export function dayKey(at: string | number | null | undefined): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Human-readable day heading (`Today`, `Yesterday`, or full weekday and date). */
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** A day as a page names it: the whole date (`Thursday 19 November`), with the year when it is not this one. */
 export function dayLabel(at: string | number | null | undefined): string {
   if (at === null || at === undefined || at === "") return "";
   const d = typeof at === "number" ? new Date(at) : new Date(at);
   if (Number.isNaN(d.getTime())) return "";
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((today - target) / 86_400_000);
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  return new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(d);
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
 }
 
 /** Read a field value from a row's `fields`, `computed`, or `state`. */
@@ -571,12 +569,4 @@ export function validateRrule(raw: string): string | null {
     }
   }
   return hasFreq ? null : "Repeat rule must include FREQ=DAILY, WEEKLY, MONTHLY, or YEARLY.";
-}
-
-/** Return the initials (1–2 characters) for a person's display name. */
-export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
 }

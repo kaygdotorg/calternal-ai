@@ -1,7 +1,7 @@
 ---
 plugin: calternal-chat-claude-code
 name: Claude Code
-icon: terminal
+icon: claude
 version: 2.0.0
 format: 1
 programs:

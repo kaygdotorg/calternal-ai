@@ -6,7 +6,7 @@
    * totals and named-total diagnostics, inline primary actions, and live search.
    * Zero hardcoded app, kind, or field names.
    */
-  import { Av, Icon, Menu, type MenuItem } from "@calternal/ui";
+  import { Av, Icon, IconButton, ListRow, Menu, type MenuItem } from "@calternal/ui";
   import { TableShell, type TableColumn } from "@calternal/canvas-shell";
   import {
     formatCollectionTotals,
@@ -136,15 +136,51 @@
       const v = formatFieldValue(readRowValue(row, col), decl);
       if (v) parts.push(v);
     }
-    if (!parts.length && isRecordsKind && row.edited) {
-      const rel = formatRelativeTime(row.edited);
-      if (rel) parts.push(rel);
-    }
     return parts.join(" · ");
   }
 </script>
 
+{#snippet conversationRow(row: RowData)}
+  {@const title = rowTitle(row, kind ?? undefined)}
+  {@const badge = rowBadge(row, kind ?? undefined)}
+  <div
+    class="conv"
+    data-row={row.id}
+    role="listitem"
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      openMenu(row, e.currentTarget as HTMLElement);
+    }}
+  >
+    <ListRow
+      {title}
+      sub={secondaryText(row) || undefined}
+      inline
+      big
+      selected={selectedId === row.id}
+      time={row.edited ? formatRelativeTime(row.edited) : undefined}
+      count={badge?.value}
+      countLabel={badge?.name}
+      item={row.id}
+      onclick={() => onopen(row)}
+    >
+      {#snippet lead()}<Av name={title} />{/snippet}
+    </ListRow>
+    <span class="conv-more">
+      <IconButton icon="more" small label={`Actions for ${title}`} onclick={(e: MouseEvent) => openMenu(row, e.currentTarget as HTMLElement)} />
+    </span>
+  </div>
+{/snippet}
+
 {#snippet rowCard(row: RowData)}
+  {#if isRecordsKind}
+    {@render conversationRow(row)}
+  {:else}
+    {@render itemRow(row)}
+  {/if}
+{/snippet}
+
+{#snippet itemRow(row: RowData)}
   {@const title = rowTitle(row, kind ?? undefined)}
   {@const badge = rowBadge(row, kind ?? undefined)}
   {@const sub = secondaryText(row)}
@@ -166,9 +202,6 @@
       data-item-id={row.id}
       onclick={() => onopen(row)}
     >
-      {#if isRecordsKind}
-        <span class="lead" aria-hidden="true"><Av name={title} size="28px" /></span>
-      {/if}
       <span class="mid">
         <span class="row-title">{title}</span>
         {#if sub}<span class="row-sub">{sub}</span>{/if}
@@ -440,6 +473,12 @@
     font-size: var(--text-ui);
     text-align: center;
   }
+  /* a conversation's row is the shared one; its menu button follows it */
+  .conv { display: flex; align-items: center; min-width: 0; }
+  .conv :global(.irow) { flex: 1; min-width: 0; }
+  .conv-more { flex: none; display: grid; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .conv:hover .conv-more, .conv:focus-within .conv-more { opacity: 1; }
+  @media (hover: none) { .conv-more { opacity: 1; } }
   .row-wrap {
     position: relative;
     display: flex;
@@ -468,7 +507,6 @@
   .irow:active { scale: var(--press-scale); }
   .irow.sel { background: var(--accent-soft); }
   .irow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .lead { flex: none; display: grid; place-items: center; width: 28px; }
   .mid {
     flex: 1;
     min-width: 0;
