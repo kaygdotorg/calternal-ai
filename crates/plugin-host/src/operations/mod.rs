@@ -45,6 +45,9 @@ pub struct Person {
 pub struct Event {
     /// Selects the event registration used for this delivery.
     pub kind: EventKind,
+    /// Require named effects because the host may redeliver this invocation.
+    #[serde(skip_serializing_if = "is_false")]
+    pub durable: bool,
     /// Opaque, stable key from the host's call or committed change.
     pub key: String,
     /// Item addressed by this delivery, if there is one.
@@ -58,6 +61,10 @@ pub struct Event {
     /// Qualified operation of the filler selected on this host request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_operation: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A host-admitted event and its caller-visible input.
@@ -403,7 +410,7 @@ async fn exchange(
     loop {
         let (message, bytes) = wire::receive(output, invocation, id, remaining).await?;
         remaining -= bytes;
-        let (received, method, args) = match message {
+        let (received, method, mut args) = match message {
             wire::Message::Call { id, method, input } => (id, method, input),
             wire::Message::Complete(result) => {
                 return Ok(result.map(|value| match event.kind {
@@ -419,7 +426,9 @@ async fn exchange(
             ));
         }
         let ordinal = match method {
-            Method::Write => Some(("write", &mut writes)),
+            Method::Write if args.get("preview").and_then(Value::as_bool) != Some(true) => {
+                Some(("write", &mut writes))
+            }
             Method::State if args.get("op").and_then(Value::as_str) == Some("set") => {
                 Some(("state", &mut states))
             }
@@ -428,25 +437,48 @@ async fn exchange(
             Method::RunSend => Some(("run-send", &mut run_inputs)),
             _ => None,
         };
-        let idempotency_key = ordinal.map(|(effect, count)| {
-            let key = format!("{}:{effect}:{count}", event.key);
-            *count += 1;
-            key
-        });
-        let result = if event.kind == EventKind::Change
-            && matches!(method, Method::Run | Method::RunSend | Method::RunStop)
-        {
-            Err(Code::NotAllowed.error(
-                "A change event cannot control a run.",
-                "Start or control the run from an explicit operation.",
-            ))
-        } else {
-            route(Call {
-                method,
-                input: args,
-                idempotency_key,
-            })
-            .await
+        let label = args
+            .as_object_mut()
+            .and_then(|args| args.remove("effect_key"));
+        let key = match (ordinal, label) {
+            (Some((effect, _)), Some(Value::String(label)))
+                if !label.is_empty()
+                    && label.len() <= 40
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
+            {
+                Ok(Some(format!("{}:{effect}:named:{label}", event.key)))
+            }
+            (Some((effect, count)), None) if !event.durable && event.kind != EventKind::Change => {
+                let key = format!("{}:{effect}:{count}", event.key);
+                *count += 1;
+                Ok(Some(key))
+            }
+            (None, None) => Ok(None),
+            _ => Err(Code::Invalid.error(
+                "This effect needs a stable effect key.",
+                "Supply a key of up to 40 letters, digits, hyphens or underscores.",
+            )),
+        };
+        let result = match key {
+            _ if (event.durable || event.kind == EventKind::Change)
+                && matches!(method, Method::Run | Method::RunSend | Method::RunStop) =>
+            {
+                Err(Code::NotAllowed.error(
+                    "A change event cannot control a run.",
+                    "Start or control the run from an explicit operation.",
+                ))
+            }
+            Err(error) => Err(error),
+            Ok(idempotency_key) => {
+                route(Call {
+                    method,
+                    input: args,
+                    idempotency_key,
+                })
+                .await
+            }
         };
         let reply = wire::codec(move || {
             wire::reply(invocation, received, &result, remaining)
@@ -504,6 +536,7 @@ mod tests {
                     space,
                     event: Event {
                         kind: EventKind::Call,
+                        durable: false,
                         key: "fixture".into(),
                         item: None,
                         before: None,

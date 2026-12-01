@@ -31,7 +31,27 @@ pub(crate) struct Session {
     gate: Arc<RwLock<()>>,
 }
 
+impl Session {
+    /// Installation to recheck when committed work runs later.
+    pub(crate) fn installation(&self) -> InstallationId {
+        self.installation
+    }
+}
+
 impl Host {
+    /// Reattach a stored installation reference to its revocation gate.
+    pub(crate) fn restore_session(
+        &self,
+        account: AccountId,
+        installation: InstallationId,
+    ) -> Result<Session> {
+        Ok(Session {
+            account,
+            installation,
+            gate: self.sessions.gate(installation)?,
+        })
+    }
+
     pub(crate) async fn authenticate(&self, credential: &str) -> Result<Session> {
         let (account, installation) = self.auth.identify(credential).await.ok_or_else(revoked)?;
         Ok(Session {

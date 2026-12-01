@@ -217,7 +217,7 @@ impl Host {
                 "A run requires a host-owned session scope.",
             ));
         }
-        self.call_scoped(actor, id, call, None, None)
+        self.call_scoped(actor, id, call, &worker_calls::Chain::default())
     }
 
     fn call_scoped(
@@ -225,8 +225,7 @@ impl Host {
         actor: Actor,
         id: SpaceId,
         call: Call,
-        session: Option<&Session>,
-        run: Option<&runs::RunScopeGrant>,
+        chain: &worker_calls::Chain,
     ) -> Result<Value> {
         if call.slot_selection.is_some() {
             return Err(Error::forbidden(
@@ -240,16 +239,13 @@ impl Host {
             _ => None,
         };
         self.with_space(&actor, id, |space| {
-            let _admission = self.admit_session_blocking(session)?;
-            space.runs.admit(run)?;
+            let _admission = self.admit_session_blocking(chain.session.as_ref())?;
+            space.runs.admit(chain.run.as_ref())?;
             if call.call == "s.write" {
-                let written = space.write_call(&actor, call)?;
-                if written.disposition == crate::write::Disposition::Committed {
-                    space.live.notify(None);
-                }
+                let (written, _) = space.write_observed(&actor, call, chain)?;
                 return Ok(written.value);
             }
-            let output = space.call(&actor, call)?;
+            let output = space.call(&actor, call, chain.change_event.as_deref())?;
             if let Some(recipient) = recipient {
                 space.live.notify(recipient);
             }
@@ -296,6 +292,8 @@ impl Host {
         if opened.space.is_none() {
             let mut space = Space::open(&self.root, id, self.retention_ms)?;
             space.scope_existing_viewer_state(actor.account)?;
+            space.owner_display = Some((actor.account, display.clone()));
+            runs::recovery::recover(&mut space, actor.account)?;
             opened.space = Some(space);
         }
         let space = opened.space.as_mut().expect("space initialized");

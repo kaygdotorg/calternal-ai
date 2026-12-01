@@ -65,12 +65,12 @@ function context(invoke: Invoke, send: Send): OperationsContext {
   return {
     query: query => request(operationMethods.query, query),
     read: item => request(operationMethods.read, { item }),
-    write: async (changes, options) => request(operationMethods.write, { changes: changes.map(changeInput), preview: options?.preview }),
+    write: async (changes, options) => request(operationMethods.write, { changes: changes.map(changeInput), preview: options?.preview, effect_key: options?.effectKey }),
     state: {
       get: async (item, key) => (await request<{ value: unknown }>(operationMethods.state, { op: "get", item, key })).value,
-      set: async (item, key, value) => (await request<{ value: unknown }>(operationMethods.state, { op: "set", item, key, value })).value,
+      set: async (item, key, value, options) => (await request<{ value: unknown }>(operationMethods.state, { op: "set", item, key, value, effect_key: options?.effectKey })).value,
     },
-    call: (operation, input) => request(operationMethods.call, { operation, input: input ?? null }),
+    call: (operation, input, options) => request(operationMethods.call, { operation, input: input ?? null, effect_key: options?.effectKey }),
     run: async (program, options) => {
       const { id, status } = await request<{ id: string; status: string }>(operationMethods.run, { program, scope: options.scope ?? "session", targets: options.targets });
       return {

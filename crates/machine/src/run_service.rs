@@ -5,10 +5,12 @@
 //! container, streams ordered output, checks actor identity on input, and asks
 //! the host authority callback before stopping a run.
 mod directory;
+mod monitor;
 mod program;
 pub use program::{ProgramBinding, RunScope};
 
 use directory::RunDirectory;
+use monitor::monitor_run;
 
 use crate::{
     egress::{
@@ -17,8 +19,7 @@ use crate::{
     },
     protocol::{ExitInfo, HarnessSandbox, Limits, ProviderLoginScope, SandboxSpec, Stream},
     sandbox::{
-        BoxFuture, ExecRequest, OUTPUT_CHANNEL, OutputEvent, Sandbox, SandboxError,
-        podman::PodmanBackend,
+        BoxFuture, ExecRequest, OUTPUT_CHANNEL, Sandbox, SandboxError, podman::PodmanBackend,
     },
 };
 use calternal_types::{Actor, MAX_FRAME_BYTES, SpaceId};
@@ -85,7 +86,7 @@ pub enum RunEventKind {
 
 /// A live run's stream and exit watch.
 pub struct RunHandle {
-    /// UUIDv7 assigned by the machine for this process family.
+    /// UUIDv7 assigned by the run service or reserved by the host.
     pub id: Uuid,
     /// Bounded ordered log stream. A stalled reader applies backpressure.
     /// If Stop interrupts it, the exit watch still carries the process result.
@@ -286,6 +287,16 @@ impl RunService {
     /// Start the declared executable for fixed session targets and one actor.
     /// Target resolution and initial host authorization happen before this call.
     pub async fn start(&self, request: StartRun) -> Result<RunHandle, RunError> {
+        self.start_reserved(Uuid::now_v7(), request).await
+    }
+
+    /// Launch using a unique run ID already reserved in the caller's durable ledger.
+    /// The caller must allocate a fresh ID for each launch and serialize admission.
+    pub async fn start_reserved(
+        &self,
+        run_id: Uuid,
+        request: StartRun,
+    ) -> Result<RunHandle, RunError> {
         if request.targets.is_empty() || request.targets.len() > MAX_TARGETS {
             return Err(RunError::InvalidScope);
         }
@@ -329,7 +340,6 @@ impl RunService {
         )
         .await?;
         let mut control = RunControl::start(&directory.socket_path("control.sock")).await?;
-        let run_id = Uuid::now_v7();
         let spec = SandboxSpec {
             code_directory: None,
             space_id: Some(request.space),
@@ -527,78 +537,6 @@ impl RunService {
         match tokio::time::timeout(TERMINATE_LIMIT, state.resources.sandbox.terminate()).await {
             Ok(result) => result.map_err(RunError::Sandbox),
             Err(_) => Err(RunError::StopTimeout),
-        }
-    }
-}
-
-async fn monitor_run(
-    run_id: Uuid,
-    mut events: mpsc::Receiver<OutputEvent>,
-    log: mpsc::Sender<RunEvent>,
-    exit: watch::Sender<Option<ExitInfo>>,
-    resources: Arc<RunResources>,
-    service: std::sync::Weak<RunServiceInner>,
-    mut stopping: watch::Receiver<bool>,
-) {
-    let mut sequence = 0_u64;
-    let mut log_open = true;
-    let info = loop {
-        match events.recv().await {
-            Some(OutputEvent::Exit(info)) => break info,
-            Some(OutputEvent::Data(stream, bytes)) if log_open => {
-                let event = RunEvent {
-                    sequence: sequence + 1,
-                    event: RunEventKind::Data { stream, bytes },
-                };
-                log_open = send_run_event(&log, &mut stopping, event).await;
-                if log_open {
-                    sequence += 1;
-                }
-            }
-            Some(OutputEvent::Data(..)) => {}
-            None => {
-                break ExitInfo {
-                    error: Some("sandbox output ended without an exit event".into()),
-                    ..ExitInfo::default()
-                };
-            }
-        }
-    };
-    if !matches!(
-        tokio::time::timeout(TERMINATE_LIMIT, resources.sandbox.terminate()).await,
-        Ok(Ok(()))
-    ) {
-        eprintln!("harness run {run_id} process cleanup failed");
-    }
-    exit.send_replace(Some(info.clone()));
-    if let Some(service) = service.upgrade() {
-        service.runs.write().await.remove(&run_id);
-    }
-    let terminal = RunEvent {
-        sequence: sequence + 1,
-        event: RunEventKind::Exit(info),
-    };
-    if *stopping.borrow() {
-        let _ = log.try_send(terminal);
-    } else if log_open {
-        let _ = send_run_event(&log, &mut stopping, terminal).await;
-    }
-    resources.cleanup(run_id).await;
-}
-
-async fn send_run_event(
-    log: &mpsc::Sender<RunEvent>,
-    stopping: &mut watch::Receiver<bool>,
-    event: RunEvent,
-) -> bool {
-    if *stopping.borrow() {
-        return false;
-    }
-    tokio::select! {
-        result = log.send(event) => result.is_ok(),
-        changed = stopping.changed() => {
-            let _ = changed;
-            false
         }
     }
 }

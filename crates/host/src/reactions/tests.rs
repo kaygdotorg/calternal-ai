@@ -1,7 +1,9 @@
 //! Pure writes have the same replay disposition with and without an outbox.
 
 use super::*;
+use crate::Call;
 use calternal_auth::{Auth, AuthConfig};
+use calternal_types::SpaceId;
 
 #[test]
 fn pure_write_replay_does_not_report_a_commit() {
@@ -13,8 +15,7 @@ fn pure_write_replay_does_not_report_a_commit() {
     )
     .unwrap();
     let account = crate::block_on(auth.create("Owner")).unwrap().unwrap().id;
-    let host = Host::new(root.path().into(), auth, 7).unwrap();
-    let slot = host.space_slot(space).unwrap();
+
     let mut storage = Space::open(root.path(), space, 86_400_000).unwrap();
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../plugins-v2/calternal-reading-list");
@@ -29,10 +30,15 @@ fn pure_write_replay_does_not_report_a_commit() {
         slot_selection: None,
     };
     let owner = Actor::account(account);
-    let (first, disposition, _) = storage.observe_write(&owner, write(), &[], &slot).unwrap();
-    assert!(disposition == Disposition::Committed);
-    assert!(!has_outbox(&storage.db).unwrap());
-    let (replay, disposition, _) = storage.observe_write(&owner, write(), &[], &slot).unwrap();
-    assert_eq!(first, replay);
-    assert!(disposition == Disposition::Replayed);
+    let perform = |storage: &mut Space| {
+        let write = storage.prepare_write(&owner, write(), None).unwrap();
+        let observers = Observations::new(storage, &owner, &Chain::default());
+        assert!(observers.is_none());
+        crate::write::write(storage, &owner, write, observers).unwrap()
+    };
+    let first = perform(&mut storage);
+    let replay = perform(&mut storage);
+    assert_eq!(first.value, replay.value);
+    assert!(first.disposition == crate::write::Disposition::Committed);
+    assert!(replay.disposition == crate::write::Disposition::Replayed);
 }

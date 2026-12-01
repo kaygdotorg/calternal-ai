@@ -14,9 +14,9 @@ export const probe = on.call("probe", async ({ item }: { item: ItemId }, s) => {
 
 /** React to a change with two writes separated by a read. */
 export const changed = on.change("test.items", async (item: ItemId, s) => {
-  await s.write([{ change: { item, fields: { title: "One" } } }]);
+  await s.write([{ change: { item, fields: { title: "One" } } }], { effectKey: "one" });
   await s.read(item);
-  await s.write([{ change: { item, fields: { title: "Two" } } }]);
+  await s.write([{ change: { item, fields: { title: "Two" } } }], { effectKey: "two" });
 });
 
 /** Simulate a plugin dying while the route still owns its atomic change list. */

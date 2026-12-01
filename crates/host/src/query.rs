@@ -467,22 +467,28 @@ fn query_input(
     })
 }
 
+/// Test one row against a collection, optionally using staged record metadata.
 pub(crate) fn contains(
     space: &Space,
     actor: &Actor,
     collection: &Collection,
     row: &Row,
+    staged: Option<&[Record]>,
 ) -> Result<bool> {
     let kind = space.kind(&row.head.kind)?;
     let mut budget = Budget::default();
     budget.row(row)?;
+    let loaded;
     let records = if kind.records.is_empty() {
-        Vec::new()
+        &[][..]
+    } else if let Some(staged) = staged {
+        staged
     } else {
-        budget.records(space, row.head.id)?
+        loaded = budget.records(space, row.head.id)?;
+        &loaded
     };
     let clock = space.zones.get(actor.account).civil(jiff::Timestamp::now());
-    let input = query_input(space, actor, &kind, row, &records, &clock, &mut budget)?;
+    let input = query_input(space, actor, &kind, row, records, &clock, &mut budget)?;
     let page = format::Page {
         offset: 0,
         limit: 1,
