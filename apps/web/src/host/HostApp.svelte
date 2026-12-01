@@ -318,7 +318,10 @@
     approvals.close();
     if (!current) return;
     toast(`${name} is approved`);
-    declarations = await fetchDeclarations(current);
+    const next = await fetchDeclarations(current).catch(() => null);
+    if (session !== current) return;
+    if (next) declarations = next;
+    else toast(`Reload the page to use ${name}`);
     await approvals.load();
   }
 
