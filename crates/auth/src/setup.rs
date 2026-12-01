@@ -353,6 +353,11 @@ pub(crate) async fn redeem(
                     }
                     let username = username_for(&r.name);
                     insert_signup(&tx, &r, &username, now)?;
+                    tx.execute(
+                        "UPDATE setup_tokens SET user_id=?2 WHERE hash=?1",
+                        params![r.token_hash, r.user.to_string()],
+                    )
+                    .map_err(sql)?;
                 }
             }
             let added = tx

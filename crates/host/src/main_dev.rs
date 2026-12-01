@@ -50,7 +50,7 @@ pub(super) async fn serve(
     let origin = config.origin_header();
     let (host, auth) = open_host(root.clone(), &config).await?;
     let host = host.with_development_plugins(super::plugin_sources(bundles)?);
-    let (host, engine) = attach_runs(host, &root).await?;
+    let (host, engine) = attach_runs(host, &root, port.map(|_| &auth)).await?;
     let setup_path = root.join("first-owner-code");
     if let Some(code) = auth.first_owner_token().await? {
         let private = setup_path.clone();

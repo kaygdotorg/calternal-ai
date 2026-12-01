@@ -100,6 +100,37 @@ impl Auth {
         crate::setup::first_owner_code(&self.inner, candidate).await
     }
 
+    /// Returns the active account and owned personal space from first-owner
+    /// enrollment. This privileged lookup uses the consumed grant's account ID
+    /// and does one database read. A missing enrollment gives no grant.
+    pub async fn first_owner_personal_space(&self) -> Result<Option<(AccountId, crate::SpaceId)>> {
+        use rusqlite::OptionalExtension;
+
+        self.inner
+            .db
+            .run(|c| {
+                c.query_row(
+                    "SELECT u.id, s.id FROM setup_tokens t
+                     JOIN users u ON u.id=t.user_id
+                     JOIN spaces s ON s.personal_for=u.id AND s.owner_account=u.id
+                     WHERE t.purpose='first-owner' AND t.used_at IS NOT NULL
+                       AND u.disabled_at IS NULL",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(crate::db::sql)?
+                .map(|(account, space)| {
+                    Ok((
+                        account.parse().map_err(Error::internal)?,
+                        space.parse().map_err(Error::internal)?,
+                    ))
+                })
+                .transpose()
+            })
+            .await
+    }
+
     /// Creates identity records, an owned personal space, and a first-passkey
     /// enrollment token in one protected commit. Requires privileged host
     /// authorization. No content store opens during enrollment.
