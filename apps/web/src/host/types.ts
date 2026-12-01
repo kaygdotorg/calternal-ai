@@ -221,6 +221,8 @@ export interface QueryWindowResult {
   groups: QueryGroup[];
   totals: unknown[] | Record<string, unknown>;
   namedTotals: Record<string, unknown>;
+  /** Diagnostic messages for named totals that failed evaluation. */
+  namedTotalErrors?: Record<string, string>;
 }
 
 /** A person visible to the viewer, identified by their account UUID. */
@@ -236,11 +238,11 @@ export type RecordWriter =
   | { type: "run"; id: string; plugin: string | null; starter: RecordPerson }
   | { type: "outside" };
 
-/** One record returned by `s.read`, an opt-in query, or the live socket. */
-export interface RecordData {
+/** Verified record authored through the host ledger. */
+export interface VerifiedRecordData {
   anchor: string;
   author: string;
-  writer: RecordWriter;
+  writer: ({ type: "person" } & RecordPerson) | { type: "run"; id: string; plugin: string | null; starter: RecordPerson };
   author_name?: string;
   at: string;
   body: string;
@@ -252,6 +254,24 @@ export interface RecordData {
   /** Optional in-progress streaming indicator (from run logs). */
   streaming?: boolean;
 }
+
+/** Unverified outside-authored record returned by the host with null timestamp and body. */
+export interface OutsideRecordData {
+  anchor: string;
+  author: string;
+  writer: { type: "outside" };
+  author_name?: string;
+  at: null;
+  body: null;
+  fields: Record<string, unknown>;
+  edited?: boolean;
+  redacted?: boolean;
+  run?: string;
+  streaming?: boolean;
+}
+
+/** One record returned by `s.read`, an opt-in query, or the live socket. */
+export type RecordData = VerifiedRecordData | OutsideRecordData;
 
 /** Full item returned by `s.read`. */
 export interface ItemDetail {
@@ -319,6 +339,7 @@ export type LiveServerFrame =
       groups?: QueryGroup[];
       totals: unknown[] | Record<string, unknown>;
       namedTotals?: Record<string, unknown>;
+      namedTotalErrors?: Record<string, string>;
       cursor: string | null;
     }
   | (LiveItemMetadata & {

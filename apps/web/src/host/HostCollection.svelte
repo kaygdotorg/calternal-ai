@@ -1,28 +1,30 @@
 <script lang="ts">
   /**
    * Generic declaration-driven collection view rendered inside `Canvas.svelte`.
-   * Supports `list` / `compact`, `board` (via `@calternal/canvas-shell`'s `BoardShell`),
-   * and `table` (via `TableShell`) with a view switcher when multiple views are declared,
-   * group headers and totals from `QueryWindowResult`, inline primary actions from
-   * `row.when` + `placement`, and live search bound to `kind.search`.
+   * Supports `list` / `compact`, `board` (via `HostBoardView`), and `table` (via `TableShell`)
+   * with a view switcher when multiple views are declared, typed multi-group sections,
+   * totals and named-total diagnostics, inline primary actions, and live search.
    * Zero hardcoded app, kind, or field names.
    */
   import { Icon, Menu, type MenuItem } from "@calternal/ui";
-  import { Av, BoardShell, TableShell, type BoardColumn, type TableColumn } from "@calternal/canvas-shell";
+  import { Av, TableShell, type TableColumn } from "@calternal/canvas-shell";
   import {
-    boardLanes,
     formatCollectionTotals,
     formatFieldValue,
     formatRelativeTime,
+    groupKeyLabel,
     humanize,
     itemMenuActions,
     itemPrimaryActions,
     kindHasRecords,
     readRowValue,
     rowBadge,
+    rowHeadingField,
     rowTitle,
+    typedGroupKey,
     type DerivedAction,
   } from "./format";
+  import HostBoardView from "./HostBoardView.svelte";
   import type { CollectionDecl, KindDecl, QueryWindowResult, RowData } from "./types";
 
   let {
@@ -46,7 +48,7 @@
     onopen: (row: RowData) => void;
     onadd: (kind: KindDecl) => void;
     onaction: (row: RowData, action: DerivedAction) => void;
-    onmoveField?: (row: RowData, field: string, value: string | boolean) => void;
+    onmoveField?: (row: RowData, field: string, value: string | boolean | null) => void;
   } = $props();
 
   let viewIndex = $state(0);
@@ -55,52 +57,47 @@
     viewIndex = 0;
   });
 
-  const views = $derived(collection.views.length ? collection.views : [{ type: "list" as const, columns: kind?.row ?? ["title"] }]);
+  const fallbackCols = $derived(
+    kind?.row?.length ? kind.row : Object.keys(kind?.fields ?? {}),
+  );
+  const views = $derived(
+    collection.views.length ? collection.views : [{ type: "list" as const, columns: fallbackCols }],
+  );
   const activeView = $derived(views[Math.min(viewIndex, views.length - 1)]!);
   const rows = $derived(result.rows);
   const totals = $derived(formatCollectionTotals(collection, result));
   const canSearch = $derived(Boolean(kind?.search?.length && onsearch));
   const isRecordsKind = $derived(Boolean(kind && kindHasRecords(kind)));
 
-  // Columns to show in list/table (first column is title; remaining are secondary metadata columns).
-  const displayCols = $derived(activeView.columns.length ? activeView.columns : (kind?.row ?? ["title"]));
-  const titleCol = $derived(displayCols[0] ?? "title");
-  const secondaryCols = $derived(displayCols.slice(1).filter((c) => !(kind?.fields[c]?.badge)));
+  // Exact declared columns for table and secondary metadata for list/board cards.
+  const displayCols = $derived(activeView.columns.length ? activeView.columns : fallbackCols);
+  const headingCol = $derived(rowHeadingField(kind ?? undefined));
+  const secondaryCols = $derived(
+    displayCols.filter((c) => c !== headingCol && !kind?.fields[c]?.badge),
+  );
 
-  // Grouped list sections derived strictly from `result.groups` + `row.groups`.
+  // Multi-membership grouped list sections keyed by typed group keys (`false` !== `"false"`).
   const groupedSections = $derived.by(() => {
     if (!collection.grouped || !result.groups.length) return null;
     return result.groups.map((g) => {
-      const keyStr = g.key === null || g.key === undefined ? "" : String(g.key);
-      const groupRows = rows.filter((r) => {
-        const rk = r.groups?.[0];
-        return (rk === null || rk === undefined ? "" : String(rk)) === keyStr;
-      });
+      const id = typedGroupKey(g.key);
+      const rawKey = g.key === null || g.key === undefined ? "" : String(g.key);
+      const groupRows = rows.filter((r) =>
+        (r.groups ?? []).some((rk) => typedGroupKey(rk) === id),
+      );
       return {
-        key: keyStr,
-        label: keyStr ? humanize(keyStr) : "Other",
+        id,
+        rawKey,
+        label: groupKeyLabel(g.key),
         matched: g.matched,
         rows: groupRows,
       };
     });
   });
 
-  // Board columns derived strictly from the declared board field's schema (`yes/no` or `choice`).
   const boardField = $derived(activeView.type === "board" ? activeView.columns[0] ?? "" : "");
-  const lanes = $derived(kind && boardField ? boardLanes(kind, boardField) : []);
-  const boardColumns = $derived<BoardColumn<RowData>[]>(
-    lanes.map((lane) => ({
-      id: lane.id,
-      label: lane.label,
-      items: rows.filter((r) => {
-        const v = readRowValue(r, boardField);
-        if (typeof lane.value === "boolean") return Boolean(v) === lane.value;
-        return String(v ?? "") === lane.id;
-      }),
-    })),
-  );
 
-  // Table columns for `table` view.
+  // Exact declared table columns without replacing any column with a row heading.
   const tableColumns = $derived<TableColumn[]>(
     displayCols.map((c) => ({
       key: c,
@@ -130,13 +127,6 @@
     const act = actions.find((a) => a.id === id);
     menuRow = null;
     if (r && act) onaction(r, act);
-  }
-
-  function handleBoardMove(row: RowData, toColId: string) {
-    if (!onmoveField || !boardField) return;
-    const lane = lanes.find((l) => l.id === toColId);
-    if (!lane) return;
-    onmoveField(row, boardField, lane.value);
   }
 
   function secondaryText(row: RowData): string {
@@ -239,8 +229,14 @@
       {/if}
       {#if totals.length}
         <div class="totals" data-collection-totals>
-          {#each totals as t (t.label)}
-            <span class="tot"><em>{t.label}</em> <strong>{t.value}</strong></span>
+          {#each totals as t (t.key)}
+            {#if t.error}
+              <span class="tot tot-err" data-total-error={t.key} title={t.error}>
+                <em>{t.label}</em> <strong role="status">{t.error}</strong>
+              </span>
+            {:else}
+              <span class="tot"><em>{t.label}</em> <strong>{t.value}</strong></span>
+            {/if}
           {/each}
         </div>
       {/if}
@@ -267,67 +263,22 @@
     </div>
   </div>
 
-  {#if activeView.type === "board" && boardColumns.length}
-    <div class="board-wrap">
-      <BoardShell
-        columns={boardColumns}
-        emptyText="None"
-        canDrag={Boolean(onmoveField)}
-        onmove={handleBoardMove}
-      >
-        {#snippet renderCard(row, quiet)}
-          {@const title = rowTitle(row, kind ?? undefined)}
-          {@const sub = secondaryText(row)}
-          {@const primaries = kind ? itemPrimaryActions(row, kind) : []}
-          {@const firstPrimary = primaries[0] ?? null}
-          {@const restPrimaries = primaries.slice(1)}
-          <div class="bcard" data-row={row.id}>
-            <div class="bcard-head">
-              {#if firstPrimary}
-                <button
-                  type="button"
-                  class="chk-btn"
-                  aria-label={firstPrimary.label}
-                  title={firstPrimary.label}
-                  data-primary-op={firstPrimary.operation.name}
-                  onclick={(e) => { e.stopPropagation(); onaction(row, firstPrimary); }}
-                >
-                  <span class="chk-glyph" aria-hidden="true"><Icon name="check" inline /></span>
-                </button>
-              {/if}
-              <button
-                type="button"
-                class="bcard-main"
-                onclick={() => { if (!quiet) onopen(row); }}
-              >
-                <strong class="btitle">{title}</strong>
-                {#if sub}<span class="bsub">{sub}</span>{/if}
-              </button>
-            </div>
-            {#if restPrimaries.length}
-              <div class="bacts">
-                {#each restPrimaries as act (act.id)}
-                  <button
-                    type="button"
-                    class="prim-btn"
-                    data-primary-op={act.operation.name}
-                    onclick={(e) => { e.stopPropagation(); onaction(row, act); }}
-                  >
-                    {act.label}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/snippet}
-      </BoardShell>
-    </div>
+  {#if activeView.type === "board" && kind && boardField}
+    <HostBoardView
+      {kind}
+      {boardField}
+      {rows}
+      {secondaryText}
+      {onopen}
+      {onaction}
+      {onmoveField}
+    />
   {:else if activeView.type === "table"}
     <div class="table-wrap">
       <TableShell columns={tableColumns} {rows} {onopen}>
         {#snippet renderCell(row, col)}
-          {@const val = col.key === titleCol ? rowTitle(row, kind ?? undefined) : formatFieldValue(readRowValue(row, col.key), kind?.fields[col.key])}
-          <span class={col.key === titleCol ? "row-title" : "tval"}>{val}</span>
+          {@const val = formatFieldValue(readRowValue(row, col.key), kind?.fields[col.key])}
+          <span class={col.key === headingCol ? "row-title" : "tval"}>{val}</span>
         {/snippet}
       </TableShell>
     </div>
@@ -336,13 +287,13 @@
       {#if !rows.length}
         <p class="empty">Nothing here yet.</p>
       {:else if groupedSections}
-        {#each groupedSections as sec (sec.key)}
-          <div class="grp" data-group={sec.key}>
+        {#each groupedSections as sec (sec.id)}
+          <div class="grp" data-group={sec.rawKey} data-group-key={sec.id}>
             <header class="gh">
               <strong>{sec.label}</strong>
               <span class="gn">{sec.matched}</span>
             </header>
-            {#each sec.rows as row (row.id)}
+            {#each sec.rows as row (`${sec.id}:${row.id}`)}
               {@render rowCard(row)}
             {/each}
           </div>
@@ -411,9 +362,10 @@
   }
   .vtab.on { background: var(--paper, #fff); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.1); }
   :global(html[data-scheme="dark"]) .vtab.on { background: rgb(var(--ink-rgb) / 0.16); }
-  .totals { display: inline-flex; align-items: center; gap: var(--s-3); font-size: var(--text-label); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .totals { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); font-size: var(--text-label); color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .tot em { font-style: normal; color: var(--ink-3); }
   .tot strong { color: var(--ink); font-weight: var(--strong-weight); }
+  .tot-err strong { color: var(--danger); }
   .search-box {
     display: inline-flex;
     align-items: center;
@@ -453,7 +405,6 @@
   .add-btn:active { scale: var(--press-scale); }
   .add-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  .board-wrap { flex: 1; min-height: 0; }
   .table-wrap { flex: 1; min-height: 0; overflow: auto; }
   .list {
     flex: 1;
@@ -593,52 +544,5 @@
   .more:hover { background: rgb(var(--ink-rgb) / 0.08); color: var(--ink); }
   .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (hover: none) { .more { opacity: 1; } }
-
-  .bcard {
-    display: grid;
-    gap: var(--s-2);
-    padding: var(--s-4);
-    border-radius: var(--r-menu);
-    background: var(--paper, #fff);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-  }
-  :global(html[data-scheme="dark"]) .bcard { background: rgb(var(--tint) / 0.9); }
-  .bcard-head {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s-3);
-  }
-  .chk-btn {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    margin-top: 2px;
-    padding: 0;
-    box-sizing: border-box;
-    border-radius: 50%;
-    border: 2px solid var(--ink-3);
-    background: transparent;
-    color: transparent;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out);
-  }
-  .chk-btn .chk-glyph { display: grid; place-items: center; transform: scale(0.72); }
-  .chk-btn:hover, .chk-btn:focus-visible { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  .chk-btn:active { scale: var(--press-scale); }
-  .chk-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .bcard-main {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    gap: var(--s-1);
-    text-align: start;
-    color: var(--ink);
-    cursor: pointer;
-  }
-  .btitle { font-size: var(--text-ui); font-weight: var(--strong-weight); overflow-wrap: anywhere; }
-  .bsub { font-size: var(--text-label); color: var(--ink-2); }
-  .bacts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
   .tval { color: var(--ink-2); font-size: var(--text-label); }
 </style>
