@@ -18,6 +18,7 @@ if (!executable) process.exit(127);
 
 const env = {
   ...process.env,
+  DISABLE_TELEMETRY: "1",
   HTTP_PROXY: "http://127.0.0.1:17853",
   HTTPS_PROXY: "http://127.0.0.1:17853",
   ALL_PROXY: "http://127.0.0.1:17853",

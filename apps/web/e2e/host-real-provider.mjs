@@ -48,9 +48,7 @@ async function smoke() {
         CALTERNAL_WORKER_SDK: path.join(root, "packages/plugin-sdk"),
         ...(bound && {
           CALTERNAL_REAL_RUN_IMAGE: image,
-          CALTERNAL_RUN_SIGN_IN_ACCOUNT: bound.account,
-          CALTERNAL_RUN_SIGN_IN_SPACE: bound.space,
-          CALTERNAL_RUN_SIGN_IN_PROGRAM: "calternal-chat-claude-code.calternal-provider-claude-code",
+          CALTERNAL_RUN_SIGN_IN_PROGRAM: `${slot.filler}.calternal-provider-claude-code`,
           CALTERNAL_RUN_SIGN_IN_FILE: path.join(signIn, ".credentials.json"),
           CALTERNAL_RUN_SIGN_IN_HOME_FILE: ".claude/.credentials.json",
         }),
@@ -133,6 +131,10 @@ async function smoke() {
   console.log(JSON.stringify({ ...result, contacted: [...contacted].sort(), refused: [...refused].sort() }));
   assert.ok(result.passed, "No run-stamped reply and streamed chunk within 120 seconds");
   assert.ok(contacted.has("api.anthropic.com"), "Expected the Anthropic API tunnel");
+  const datadog = [...contacted, ...refused].filter(
+    (host) => host === "datadoghq.com" || host.endsWith(".datadoghq.com"),
+  );
+  assert.deepEqual(datadog, [], "Claude Code usage logging must stay disabled");
 }
 
 // Preserve short, known diagnostic words. Suppress arbitrary strings, including

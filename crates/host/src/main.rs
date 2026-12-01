@@ -45,7 +45,7 @@ async fn main() -> CliResult<()> {
     match (command.as_str(), rest) {
         ("serve", [address, bundles @ ..]) => {
             let host = host.with_plugin_sources(plugin_sources(bundles)?);
-            let (host, engine) = attach_runs(host, &root).await?;
+            let (host, engine) = attach_runs(host, &root, None).await?;
             let app = calternal_host::browser::router(host, config);
             let listener = tokio::net::TcpListener::bind(address).await?;
             let served = async {
@@ -151,7 +151,11 @@ impl RunningEngine {
     }
 }
 
-async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<RunningEngine>)> {
+async fn attach_runs(
+    host: Host,
+    root: &Path,
+    preview_auth: Option<&Auth>,
+) -> CliResult<(Arc<Host>, Option<RunningEngine>)> {
     let host = tokio::task::spawn_blocking(move || {
         host.check_outbox_rollout().map_err(|error| error.message)?;
         Ok::<_, String>(Arc::new(host))
@@ -167,28 +171,33 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
     ]
     .map(std::env::var_os);
     let (image, sign_in) = match (real_image, account, space, program, credential, home_file) {
-        (
-            Some(image),
-            Some(account),
-            Some(space),
-            Some(program),
-            Some(credential),
-            Some(home_file),
-        ) => {
+        (Some(image), account, space, Some(program), Some(credential), Some(home_file)) => {
             let image = image
                 .into_string()
                 .map_err(|_| "Invalid real run image ID.")?;
             if !full_image_id(&image) {
                 return Err("Real run images must use a full local image ID.".into());
             }
-            let account = account
-                .to_str()
-                .ok_or("Invalid run sign-in account.")?
-                .parse()?;
-            let space = space
-                .to_str()
-                .ok_or("Invalid run sign-in space.")?
-                .parse()?;
+            let (account, space) = match (account, space, preview_auth) {
+                (Some(account), Some(space), _) => (
+                    account
+                        .to_str()
+                        .ok_or("Invalid run sign-in account.")?
+                        .parse()?,
+                    space
+                        .to_str()
+                        .ok_or("Invalid run sign-in space.")?
+                        .parse()?,
+                ),
+                (None, None, Some(auth)) => {
+                    let Some(scope) = auth.first_owner_personal_space().await? else {
+                        host.start_maintenance();
+                        return Ok((host, None));
+                    };
+                    scope
+                }
+                _ => return Err("Configure both run sign-in account and space.".into()),
+            };
             let program = program
                 .into_string()
                 .map_err(|_| "Invalid run sign-in program.")?;
@@ -215,7 +224,7 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
         },
         _ => {
             return Err(
-                "Configure the real run image ID and all five run sign-in settings.".into(),
+                "Configure the real run image ID, program, sign-in file and run-home credential path.".into(),
             );
         }
     };
