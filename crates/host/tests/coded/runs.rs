@@ -372,11 +372,21 @@ await input.next();
     let run = id.as_str().unwrap().parse().unwrap();
     let container = PodmanBackend::container_name(f.owner.as_uuid(), run);
     let running = tokio::process::Command::new("podman")
-        .args(["container", "inspect", "--format", "{{.State.Running}}", &container])
+        .args([
+            "container",
+            "inspect",
+            "--format",
+            "{{.State.Running}}",
+            &container,
+        ])
         .output()
         .await
         .unwrap();
-    assert!(running.status.success(), "inspect: {}", String::from_utf8_lossy(&running.stderr));
+    assert!(
+        running.status.success(),
+        "inspect: {}",
+        String::from_utf8_lossy(&running.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&running.stdout).trim(), "true");
     let exit = tokio::process::Command::new("podman")
         .args(["wait", "--ignore", &container])
@@ -397,7 +407,11 @@ await input.next();
         .await
         .expect("removing the target did not terminate the sandbox")
         .unwrap();
-    assert!(stopped.status.success(), "podman wait: {}", String::from_utf8_lossy(&stopped.stderr));
+    assert!(
+        stopped.status.success(),
+        "podman wait: {}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
     f.call(actor, "s.run.stop", json!({"id":id}), None)
         .await
         .unwrap();
