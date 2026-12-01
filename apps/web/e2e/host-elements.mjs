@@ -118,8 +118,14 @@ export async function verifyChatElements(a, phone, origin, shotDir) {
   await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
   await wait(page, "[data-composer-quote]");
   await send(page, "Answering that.");
-  await wait(page, `${entry("Answering that.")} [data-quote]:has-text("Plain words")`);
+  await wait(page, `${entry("Answering that.")} [data-quote]:has-text("Ada"):has-text("Plain words with inline code")`);
   await wait(page, "[data-composer-quote]", { state: "detached" });
+
+  // Copy puts the message's own text on the clipboard.
+  await a.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await page.locator(entry("Answering that.")).locator(".bub").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy", exact: true }).click();
+  await page.waitForFunction(async () => (await navigator.clipboard.readText()) === "Answering that.");
 
   // A finished run with tool steps: provider mark, who asked, the card folded, then opened.
   await askClaude(page);
@@ -205,4 +211,86 @@ export async function verifyChatElements(a, phone, origin, shotDir) {
   await assertInsideCard(phone.page, "phone, top");
   await phone.page.screenshot({ path: path.join(shotDir, "elements-top-390-light.png") });
   await other.close();
+  await showcase(page, phone.page, origin, shotDir);
+}
+
+async function setScheme(page, scheme) {
+  if ((await page.evaluate(() => document.documentElement.getAttribute("data-scheme"))) === scheme) return;
+  await page.click("[data-profile]");
+  await page.getByRole("menuitem", { name: scheme === "dark" ? "Dark appearance" : "Light appearance", exact: true }).click();
+}
+
+/** One conversation holding what the mockup's Chat shows, for the side-by-side screenshots at 1280 and 390, light and dark. */
+async function showcase(page, phone, origin, shotDir) {
+  const title = "Dependency audit";
+  await page.click('[data-sidebar-body] [data-cid="calternal-chat.chats"] .tog');
+  await page.click('[data-canvas] button:has-text("New Chat")');
+  await page.fill('input[name="title"]', title);
+  await page.click('button:has-text("Create Chat")');
+  await wait(page, `[data-open-title]:has-text("${title}")`);
+  await send(page, "Morning! Did the dependency audit finish overnight?");
+  await wait(page, entry("Morning!"));
+  await send(page, "It finished at 6. Three advisories, all in dev dependencies, none reachable from the app.");
+  await wait(page, entry("It finished at 6."));
+  await page.locator(entry("It finished at 6.")).locator(".bub").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
+  await askClaude(page);
+  await send(page, "tools: summarise them for the release notes and check `npm audit` again:\n\n```sh\nnpm install --save-dev eslint-plugin-x@4.1.2\nnpm audit --omit=dev   # found 0 vulnerabilities\n```");
+  const reply = entry("Echo: tools: summarise");
+  await wait(page, reply);
+  await wait(page, "[data-stream-run]", { state: "detached" });
+  await page.locator(`${reply} [data-tool-calls] button[aria-expanded]`).click();
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/v1/spaces/*/call", async (route) => {
+    if (route.request().postData()?.includes('"calternal-chat.chats.send"')) await held;
+    await route.continue();
+  });
+  await send(page, "Merging the fix now.");
+  await wait(page, "[data-pending-entry]");
+  for (const scheme of ["light", "dark"]) {
+    await setScheme(page, scheme);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(600);
+    await assertInsideCard(page, `showcase 1280 ${scheme}`);
+    await page.screenshot({ path: path.join(shotDir, `elements-chat-1280-${scheme}.png`) });
+  }
+  await setScheme(page, "light");
+  release();
+  await wait(page, entry("Merging the fix now."));
+  await page.unroute("**/v1/spaces/*/call");
+
+  // The narrow screen as a touch screen: touch sizes, a hold on a bubble opens its menu, and the composer's targets are 44 px.
+  const touch = await phone.context().newCDPSession(phone);
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  for (const scheme of ["light", "dark"]) {
+    await phone.evaluate(() => sessionStorage.clear());
+    await phone.goto(`${origin}/host?scheme=${scheme}`);
+    const row = `[data-sidebar-body] [data-cid="calternal-chat.chats"] button:has-text("${title}")`;
+    await wait(phone, row);
+    await phone.waitForTimeout(500);
+    await phone.screenshot({ path: path.join(shotDir, `elements-list-390-${scheme}.png`) });
+    await phone.click(row);
+    await wait(phone, entry("Merging the fix now."));
+    await phone.waitForTimeout(600);
+    await assertInsideCard(phone, `showcase 390 ${scheme}`);
+    await phone.screenshot({ path: path.join(shotDir, `elements-chat-390-${scheme}.png`) });
+  }
+  for (const selector of ["button.send", "button.ask-b", 'textarea[aria-label="Message"]']) {
+    const box = await phone.locator(selector).boundingBox();
+    assert.ok(box.height >= 43.5, `${selector} is a 44 px touch target, got ${box.height}`);
+  }
+  const bubble = await phone.locator(`${entry("Merging the fix now.")} .bub`).boundingBox();
+  const point = { x: bubble.x + bubble.width / 2, y: bubble.y + bubble.height / 2 };
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await phone.waitForTimeout(800);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await phone.getByRole("menuitem", { name: "Quote", exact: true }).click();
+  await wait(phone, '[data-composer-quote]:has-text("Merging the fix now.")');
+  await phone.waitForTimeout(400);
+  await assertInsideCard(phone, "touch, quoting");
+  await phone.screenshot({ path: path.join(shotDir, "elements-quote-390-dark.png") });
+  await phone.click('button[aria-label="Remove quote"]');
+  await wait(phone, "[data-composer-quote]", { state: "detached" });
+  await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 }
