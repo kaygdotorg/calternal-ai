@@ -433,10 +433,15 @@ mod policy_tests {
     }
 
     #[test]
-    fn hostname_policy_is_exact_and_ascii_canonical() {
+    fn connect_requires_an_ascii_dns_name() {
+        let connect = |host| {
+            parse_connect(
+                format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n").as_bytes(),
+            )
+        };
         assert_eq!(
-            normalize_hostname("API.Example.com").unwrap(),
-            "api.example.com"
+            connect("API.Example.com").as_deref(),
+            Some("api.example.com")
         );
         for host in [
             "127.0.0.1",
@@ -449,7 +454,7 @@ mod policy_tests {
             "127.1",
             "0127.0.0.1",
         ] {
-            assert!(normalize_hostname(host).is_err(), "{host}");
+            assert!(connect(host).is_none(), "{host}");
         }
     }
 }
