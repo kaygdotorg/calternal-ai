@@ -132,19 +132,21 @@ Termination signals the pinned init process of the private PID namespace and
 waits up to 1.8 seconds. Failed sandbox cleanup is reported and retried.
 Startup sweeps stale containers and private run artifacts for the owned root.
 
-The CONNECT proxy admits the plugin's exact declared hostnames on port 443.
-It resolves absolute DNS names and rejects any answer containing an address
-outside the global-unicast policy or inside operator-supplied exclusions.
-It dials the checked numeric address. Four simultaneous tunnels share a
-64 MiB transfer budget. Each tunnel has a five-second handshake, thirty-second
-idle and three-minute lifetime limit. The fake provider and an injected
-resolver and dialer exercise this path.
+The CONNECT proxy admits public DNS names on port 443. It resolves each name
+as an absolute name and rejects the entire answer if any address is outside
+the global-unicast policy or inside operator-supplied exclusions. It dials a
+checked numeric address. Each run can open up to 4,096 tunnels, with eight
+simultaneous tunnels sharing a 2 GiB transfer budget. Each tunnel has a
+10-second handshake, 90-second idle and 30-minute lifetime limit.
 
 Real sign-in is an opt-in development mode for one account, space and trusted
 installed program. The operator supplies one private credential file and a full
 local image ID. The machine copies the checked file into private run storage,
-mounts the copy read-only and removes it with the run. The fake image tests
-use a synthetic credential file.
+mounts the seed read-only and removes it with the run. The provider works
+on a writable copy inside the bounded home. After termination, the machine
+imports only a changed private credential file, using an atomic replacement.
+The operator profile lock spans seed selection and import to serialize
+one-time token refreshes. The fake image tests use synthetic credentials.
 Executable program bindings are supported. Image bindings return an explicit
 unsupported error.
 
