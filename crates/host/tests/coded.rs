@@ -1,4 +1,4 @@
-//! Exercise the real storage route and revision 9 Chat bundle in the OS sandbox.
+//! Exercise the real storage route and Chat bundle in the OS sandbox.
 #![cfg(target_os = "linux")]
 
 use calternal_auth::{Auth, AuthConfig};
@@ -109,6 +109,70 @@ impl Fixture {
         self.call(self.owner.into(), "s.write", json!({"changes":[{"op":"add","kind":"calternal-chat.chats","fields":{"title":"A small chat"}}]}), None)
             .await.unwrap()["changes"][0]["id"].clone()
     }
+}
+
+#[tokio::test]
+async fn chat_composer_verifies_legacy_anchor_and_projects_canonical_quote() {
+    let f = Fixture::new().await;
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
+    let item = f.chat().await;
+    let route = "calternal-chat.chats.send";
+    let person = Actor::account(f.owner);
+    let first = f
+        .call(
+            person.clone(),
+            route,
+            json!({"item":item,"text":"Original"}),
+            None,
+        )
+        .await
+        .unwrap();
+    let anchor = &first["changes"][0]["anchor"];
+    let link = &first["changes"][0]["link"];
+    let input = json!({"item":item,"text":"Reply","quote":anchor});
+    let sent = f
+        .call(person.clone(), route, input.clone(), Some("quote"))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.call(person.clone(), route, input, Some("quote"))
+            .await
+            .unwrap(),
+        sent
+    );
+    let view = f
+        .call(person.clone(), "s.read", json!({"item":item}), None)
+        .await
+        .unwrap();
+    let reply = &view["records"][1];
+    assert_eq!(reply["fields"]["quote"], *anchor);
+    assert_eq!(reply["values"]["quote"], *link);
+    assert_eq!(reply["quotePreviews"]["section-1"]["link"], *link);
+    assert_eq!(reply["quotePreviews"]["section-1"]["excerpt"], "Original");
+
+    let other = f
+        .call(
+            person.clone(),
+            "s.write",
+            json!({"changes":[{
+                "op":"add","kind":"calternal-chat.chats","fields":{"title":"Another chat"}
+            }]}),
+            None,
+        )
+        .await
+        .unwrap();
+    let error = f
+        .call(
+            person,
+            route,
+            json!({"item":other["changes"][0]["id"],"text":"Reply","quote":anchor}),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
 }
 
 #[tokio::test]

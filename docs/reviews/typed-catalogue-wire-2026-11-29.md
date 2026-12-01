@@ -215,6 +215,11 @@ A typed client sends the qualified composer slot in `slot_selection.slot`.
 The host selects a filler from that composer's explicitly bound picker.
 The call route must match the composer's exact operation. A composer
 without a picker can submit using the bound operation alone.
+A typed composer sends a canonical record link in its declared quote input.
+The current browser sends a bare anchor. The host resolves it against
+the target item's verified records and passes the canonical link to the
+operation. The legacy record `fields` expose same-item quotes by anchor.
+Drop these browser-specific translations when the client switches.
 
 ```json
 {

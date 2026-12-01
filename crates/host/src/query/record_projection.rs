@@ -1,5 +1,6 @@
 //! Shared record-window projection for detail, collections and live updates.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use calternal_format::{FieldType, OperationForm, PageEntry};
@@ -114,48 +115,65 @@ impl<'a> Projection<'a> {
                     );
                 }
             }
-            let values = wire::project_fields(
-                &kind.records,
-                view["fields"].as_object().expect("verified fields"),
-            )?;
             view["type"] = json!("verified");
             view["item"] = json!(row.head.id);
             view["canonicalLink"] = json!(link);
             view["excerpt"] = json!(excerpt);
             view["displayAuthor"] = json!(author);
             view["applicability"] = Value::Object(actions);
-            view["values"] = Value::Object(values);
             if !sections.is_empty() {
                 local.insert(link, preview(view));
             }
-            for key in [
-                "canonicalLink",
-                "excerpt",
-                "displayAuthor",
-                "applicability",
-                "values",
-            ] {
+            for key in ["canonicalLink", "excerpt", "displayAuthor", "applicability"] {
                 budget.json(key, &view[key])?;
             }
         }
         for view in views.iter_mut().filter(|view| view["type"] == "verified") {
+            let mut fields = Cow::Borrowed(view["fields"].as_object().expect("verified fields"));
+            // The old browser wrote a bare anchor. Recover its link from this
+            // item's verified window, including when the target has been removed.
+            for (_, field, target) in &sections {
+                if let Some(anchor) = fields.get(*field).and_then(Value::as_str)
+                    && records::valid_anchor(anchor)
+                {
+                    let link = records::link(&row.head.path, anchor);
+                    let value =
+                        if (target == "any" || target == kind.id) && local.contains_key(&link) {
+                            Value::String(link)
+                        } else {
+                            Value::Null
+                        };
+                    fields.to_mut().insert((*field).to_owned(), value);
+                }
+            }
+            let values = wire::project_fields(&kind.records, &fields)?;
             let previews = sections
                 .iter()
                 .map(|(section, field, target)| {
-                    let result = view["fields"][*field]
-                        .as_str()
-                        .map_or_else(unavailable, |link| {
-                            if (target == "any" || target == kind.id)
-                                && let Some(preview) = local.get(link)
+                    let result = values.get(*field).and_then(Value::as_str).map_or_else(
+                        unavailable,
+                        |link| {
+                            if let Some((path, anchor)) = records::split_link(link)
+                                && row.head.path == path
                             {
-                                return preview.clone();
+                                if (target == "any" || target == kind.id)
+                                    && let Some(preview) = local.get(link)
+                                {
+                                    // The old browser indexes record quotes by anchor.
+                                    view["fields"][*field] = json!(anchor);
+                                    return preview.clone();
+                                }
+                                return unavailable();
                             }
                             self.preview(link, target, budget)
-                        });
+                        },
+                    );
                     (section.clone(), result)
                 })
                 .collect();
             let previews = Value::Object(previews);
+            view["values"] = Value::Object(values);
+            budget.json("values", &view["values"])?;
             budget.json("quotePreviews", &previews)?;
             view["quotePreviews"] = previews;
         }

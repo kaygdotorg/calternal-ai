@@ -12,6 +12,7 @@ use calternal_plugin_host::operations::{
 use calternal_types::{Actor, Error, Result, SpaceId, Via};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -222,7 +223,12 @@ impl Space {
         self.target(name).map(|_| ())
     }
 
-    fn invocation(&self, actor: &Actor, name: &str, input: &Value) -> Result<Invocation> {
+    fn invocation<'a>(
+        &self,
+        actor: &Actor,
+        name: &str,
+        input: &'a Value,
+    ) -> Result<(Invocation, Cow<'a, Value>)> {
         let target = self.target(name)?;
         let kind = format!("{}.{}", target.owner, target.definition.id);
         let selector = if target.extension.is_some() {
@@ -234,12 +240,6 @@ impl Space {
             return Err(Error::forbidden(
                 "Conditional coded operations are outside this host slice.",
             ));
-        }
-        if !target.operation.inputs.is_empty() {
-            let fields = serde_json::from_value(input.clone())
-                .map_err(|_| Error::invalid_input("Expected the operation's declared inputs."))?;
-            let mut normalized = serde_json::Map::new();
-            apply_fields(&target.operation.inputs, &mut normalized, fields, false)?;
         }
         let item = if target.operation.inputs.contains_key("item") {
             let id = input
@@ -253,24 +253,34 @@ impl Space {
             }
             self.permits(actor, &row.head.kind, false)?;
             extensions::checked_input(&target, row, input)?;
-            Some(id)
+            Some(row)
         } else {
             None
         };
-        crate::declarations::composer::check_quotes(
+        let input = crate::declarations::composer::checked_input(
             self,
             actor,
             target.owner,
             name,
             target.operation,
+            item,
             input,
         )?;
-        Ok(Invocation {
-            plugin: target.plugin.into(),
-            selector,
-            canonical: name.to_owned(),
-            item,
-        })
+        if !target.operation.inputs.is_empty() {
+            let fields = serde_json::from_value(input.as_ref().clone())
+                .map_err(|_| Error::invalid_input("Expected the operation's declared inputs."))?;
+            let mut normalized = serde_json::Map::new();
+            apply_fields(&target.operation.inputs, &mut normalized, fields, false)?;
+        }
+        Ok((
+            Invocation {
+                plugin: target.plugin.into(),
+                selector,
+                canonical: name.to_owned(),
+                item: item.map(|row| row.head.id),
+            },
+            input,
+        ))
     }
 }
 
@@ -407,7 +417,7 @@ impl Host {
                 {
                     return Ok(Dispatch::Open(output));
                 }
-                let invocation = storage.invocation(&who, &call.call, &call.input)?;
+                let (invocation, input) = storage.invocation(&who, &call.call, &call.input)?;
                 if scope.is_some() && scope != invocation.item {
                     return Err(Error::forbidden(
                         "The operation is outside this run's session.",
@@ -481,7 +491,7 @@ impl Host {
                         called.definition,
                         &called.operation.name,
                         row.map(|row| &row.fields),
-                        call.input.as_object().unwrap_or(&serde_json::Map::new()),
+                        input.as_object().unwrap_or(&serde_json::Map::new()),
                         None,
                     )?;
                 }
@@ -514,7 +524,10 @@ impl Host {
                     invocation,
                     endpoint,
                     key,
-                    input: call.input,
+                    input: match input {
+                        Cow::Borrowed(_) => call.input,
+                        Cow::Owned(input) => input,
+                    },
                     selection,
                 })
             })

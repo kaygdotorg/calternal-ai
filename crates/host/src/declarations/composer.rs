@@ -1,7 +1,15 @@
 //! Resolve a person-picked filler against the invoked composer declaration.
 
-use calternal_format::Manifest;
-use calternal_types::{Error, Result};
+use std::borrow::Cow;
+
+use calternal_format::{FieldType, Manifest, Operation};
+use calternal_types::{Actor, Error, Result};
+use serde_json::Value;
+
+use crate::{
+    records,
+    space::{Row, Space},
+};
 
 /// Check the exact invoked route and return the selected composer’s picker.
 pub(crate) fn picker<'a>(
@@ -55,17 +63,19 @@ pub(crate) fn is_draft(manifest: &Manifest, kind: &str, key: &str) -> bool {
     })
 }
 
-/// Admit any quote supplied to the checked composer operation.
-pub(crate) fn check_quotes(
-    space: &crate::space::Space,
-    actor: &calternal_types::Actor,
+/// Admit declared composer quotes and normalize the old browser's local anchor.
+pub(crate) fn checked_input<'a>(
+    space: &Space,
+    actor: &Actor,
     owner: &str,
     invoked: &str,
-    operation: &calternal_format::Operation,
-    input: &serde_json::Value,
-) -> Result<()> {
+    operation: &Operation,
+    item: Option<&Row>,
+    input: &'a Value,
+) -> Result<Cow<'a, Value>> {
     let unavailable = || Error::not_found("The quoted record is unavailable.");
     let manifest = &space.plugins[owner].manifest;
+    let mut input = Cow::Borrowed(input);
     for slot in manifest
         .slots
         .values()
@@ -81,14 +91,19 @@ pub(crate) fn check_quotes(
         let Some(link) = input[quote].as_str() else {
             continue;
         };
-        let (path, anchor) = crate::records::split_link(link).ok_or_else(unavailable)?;
-        let row = space
-            .rows
-            .values()
-            .find(|row| row.head.path == path.as_ref())
-            .ok_or_else(unavailable)?;
+        let (row, anchor, legacy) = if let Some((path, anchor)) = records::split_link(link) {
+            let row = item
+                .filter(|row| row.head.path == path)
+                .or_else(|| space.rows.values().find(|row| row.head.path == path))
+                .ok_or_else(unavailable)?;
+            (row, anchor, false)
+        } else if actor.via.is_none() && records::valid_anchor(link) {
+            (item.ok_or_else(unavailable)?, link, true)
+        } else {
+            return Err(unavailable());
+        };
         let schema = operation.inputs[quote].field_type.as_ref();
-        let Some(calternal_format::FieldType::Link(target)) = schema else {
+        let Some(FieldType::Link(target)) = schema else {
             return Err(unavailable());
         };
         let reference = target.strip_suffix(" records").ok_or_else(unavailable)?;
@@ -97,8 +112,9 @@ pub(crate) fn check_quotes(
         } else {
             format!("{owner}.{reference}")
         };
+        let canonical = records::link(&row.head.path, anchor);
         if (reference != "any" && row.head.kind != qualified)
-            || crate::records::link(&row.head.path, anchor) != link
+            || (!legacy && canonical != link)
             || space.permits(actor, &row.head.kind, false).is_err()
         {
             return Err(unavailable());
@@ -107,8 +123,11 @@ pub(crate) fn check_quotes(
         space
             .linked_record(&row.head, &kind, anchor, crate::WRITE_BYTES)
             .map_err(|_| unavailable())?;
+        if legacy {
+            input.to_mut()[quote] = Value::String(canonical);
+        }
     }
-    Ok(())
+    Ok(input)
 }
 
 #[cfg(test)]
