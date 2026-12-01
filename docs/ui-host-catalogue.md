@@ -1,5 +1,7 @@
 # The host component catalogue (UI side of the plugin interface plan)
 
+The elements built so far, Chat's, are listed in [UI elements](ui-elements.md) (owner, 2026-12-01: plugins do not draw; an element enters the set when a plugin being built needs it).
+
 2026-11-18 · planning and measurement, no renderer written · ui-shell lane · issue #15 · answers the UI half of [plugin-interface-proposal.md](https://git.kayg.org/kayg/calternal-ai/src/branch/lane/plugin-dx/docs/plugin-interface-proposal.md) (lane #50)
 
 The decision (owner, 2026-11-18): a plugin's interface runs in a worker and sends the host a tree of the host's own components with small patches, and gets typed events back; sealed frames only for what the catalogue cannot express; the shell itself becomes a plugin that supplies a layout tree; the core (sign-in, approvals, secrets, recovery) cannot be replaced or styled; official and community plugins are treated the same. This document says what the web renderer must offer for that to be true, proves it by writing the two layouts we have as trees, measures what a tree update costs in a browser, and orders the migration so that no component ever has two implementations.

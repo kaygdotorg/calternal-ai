@@ -341,11 +341,9 @@ Bubblewrap scope and rootless Podman both worked under the user service.
 
 ## Known not to work
 
-- The shipped Chat browser does not show **Stop** for a real Claude Code
-  run. A held fake-provider run produced live output with no **Stop** button
-  in the open chat. The browser's existing Stop control is wired to its
-  local stream demo. The real run still stops through `s.run.stop`; the
-  missing browser wiring is independent of systemd or Podman.
+- The tool steps of an agent's reply are drawn from the live run log and are
+  not stored with the reply. After a reload, or on another device, the reply
+  shows its text only. See [UI elements](ui-elements.md#limits-of-this-slice).
 - The Linux Playwright WebKit build refuses the Secure session cookie on
   HTTP localhost and lacks a native WebAuthn API. Native Safari passkeys
   remain unverified.

@@ -7,6 +7,8 @@ A standalone, fixture-only Svelte app for judging interface ideas. It has no ser
 - The address can force a state for captures: `?app=notes&tab=collections&coll=lisbon&steps=5&scheme=dark&wm=caveat&phone=1&tweaks=1&sheet=search`.
 - First screen built: the shell sidebar (wordmark, switcher card with Apps and Collections that resizes to 3, 5 or 7 rows by pulling its grabber, the selected app's or collection's sidebar, the foot with profile and search).
 
+Chat's conversation, composer, rows and pinned tiles are the kit's elements ([`docs/ui-elements.md`](../../docs/ui-elements.md)), the same components the web client draws with.
+
 ## Second round (owner answers, 2026-11-20)
 
 - The top line is the wordmark when nothing is open and morphs (torph, MIT, see `THIRD-PARTY-NOTICES.md`) into the name of the open app or collection; choosing the open row again, or tapping the name, morphs it back. Nothing open shows a blank middle page headed by the wordmark.
