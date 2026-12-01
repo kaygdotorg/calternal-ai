@@ -121,9 +121,15 @@ enum ServerFrame {
     Rows {
         sub: String,
         rows: Value,
+        #[serde(rename = "creationApplicability")]
+        creation_applicability: Value,
         totals: Value,
         #[serde(skip_serializing_if = "Value::is_null")]
         groups: Value,
+        grouping: Value,
+        boards: Value,
+        #[serde(rename = "orderedTotals")]
+        ordered_totals: Value,
         #[serde(rename = "namedTotals", skip_serializing_if = "Value::is_null")]
         named_totals: Value,
         #[serde(rename = "namedTotalErrors", skip_serializing_if = "Value::is_null")]
@@ -174,6 +180,14 @@ struct RowMetadata {
     computed: Value,
     state: Value,
     when: Value,
+    applicability: Value,
+    values: Value,
+    #[serde(rename = "computedValues")]
+    computed_values: Value,
+    #[serde(rename = "stateValues")]
+    state_values: Value,
+    #[serde(rename = "stateRevisions")]
+    state_revisions: Value,
 }
 
 enum Subscription {
@@ -359,8 +373,12 @@ async fn eval_subscription(
             let frame = ServerFrame::Rows {
                 sub: sub_id.to_owned(),
                 rows: std::mem::take(&mut value["rows"]),
+                creation_applicability: std::mem::take(&mut value["creationApplicability"]),
                 totals: std::mem::take(&mut value["totals"]),
                 groups: std::mem::take(&mut value["groups"]),
+                grouping: std::mem::take(&mut value["grouping"]),
+                boards: std::mem::take(&mut value["boards"]),
+                ordered_totals: std::mem::take(&mut value["orderedTotals"]),
                 named_totals: std::mem::take(&mut value["namedTotals"]),
                 named_total_errors: value
                     .as_object_mut()
@@ -396,6 +414,11 @@ async fn eval_subscription(
                 computed: std::mem::take(&mut value["computed"]),
                 state: std::mem::take(&mut value["state"]),
                 when: std::mem::take(&mut value["when"]),
+                applicability: std::mem::take(&mut value["applicability"]),
+                values: std::mem::take(&mut value["values"]),
+                computed_values: std::mem::take(&mut value["computedValues"]),
+                state_values: std::mem::take(&mut value["stateValues"]),
+                state_revisions: std::mem::take(&mut value["stateRevisions"]),
             };
             let Value::Array(records) = std::mem::take(&mut value["records"]) else {
                 return Err(Error::internal("Missing record projection."));

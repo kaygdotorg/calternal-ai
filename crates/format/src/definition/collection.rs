@@ -53,6 +53,15 @@ pub(super) mod bind;
 mod view;
 pub use view::{BoardMove, CollectionView, ColumnSource, ViewColumn};
 
+/// Position of one aggregate or named formula in the declared totals block.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TotalEntry {
+    /// Index into the collection's direct aggregates.
+    Aggregate(usize),
+    /// ID of a named result.
+    Named(String),
+}
+
 /// A compiled collection declaration.
 #[derive(Clone, Debug)]
 pub struct Collection {
@@ -74,12 +83,14 @@ pub struct Collection {
     pub sort: Vec<Sort>,
     /// Formula whose values form groups.
     pub group: Option<Expression>,
+    /// Proven schema of each group key, where the expression has one.
+    pub group_type: Option<crate::FieldType>,
     /// Aggregates over the overall list and each group.
     pub totals: Vec<Total>,
     /// Whole-kind header formulas keyed by their declared names.
     pub named_totals: BTreeMap<String, Field>,
     /// Named header totals in source order.
-    pub named_total_order: Vec<String>,
+    pub total_order: Vec<TotalEntry>,
     /// Collection-local computed columns.
     pub fields: BTreeMap<String, Field>,
     /// Expand occurrences in a date window.
@@ -87,14 +98,23 @@ pub struct Collection {
     /// Checked drop action, where the collection offers one.
     pub drop: Option<Directive>,
     /// Ordered view declarations, default first.
-    pub views: Vec<Directive>,
-    /// Checked view arguments for presentation, in the same order as views.
+    /// Checked views in declaration order.
     pub compiled_views: Vec<CollectionView>,
     /// Hand-added items kept as Markdown lines.
     pub body: String,
     pub(crate) computed: Vec<String>,
     pub(crate) totals_computed: Vec<String>,
     pub(crate) site: Site,
+}
+
+impl Collection {
+    /// Iterate named total IDs in their declared order.
+    pub fn named_total_ids(&self) -> impl Iterator<Item = &str> {
+        self.total_order.iter().filter_map(|entry| match entry {
+            TotalEntry::Named(name) => Some(name.as_str()),
+            TotalEntry::Aggregate(_) => None,
+        })
+    }
 }
 
 pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
@@ -114,13 +134,13 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
         condition: None,
         sort: Vec::new(),
         group: None,
+        group_type: None,
         totals: Vec::new(),
         named_totals: BTreeMap::new(),
-        named_total_order: Vec::new(),
+        total_order: Vec::new(),
         fields: BTreeMap::new(),
         expand_repeat: false,
         drop: None,
-        views: Vec::new(),
         compiled_views: Vec::new(),
         body: document.body.into(),
         computed: Vec::new(),
@@ -152,6 +172,7 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                     return Err(site.error("Declare the badge on a kind's row field"));
                 }
                 result.computed = kind::computed_order(&result.fields)?;
+                super::formulas::bind_result_types(&mut result.fields, &result.computed);
                 for field in result.fields.values_mut() {
                     field.viewer_dependent = field.expression.is_some();
                 }
@@ -164,9 +185,8 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                 entry.block()?;
                 for view in sections(entry.children, entry.line.depth + 1)? {
                     result.compiled_views.push(view::parse(&view)?);
-                    result.views.push(view.directive()?);
                 }
-                if result.views.is_empty() {
+                if result.compiled_views.is_empty() {
                     return Err(site.error("Declare at least one collection view"));
                 }
             }
@@ -191,7 +211,7 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                         if result.named_totals.insert(name.into(), field).is_some() {
                             return Err(site.error("Name each collection total once"));
                         }
-                        result.named_total_order.push(name.into());
+                        result.total_order.push(TotalEntry::Named(name.into()));
                         continue;
                     }
                     let (total, field) = if value == "count" {
@@ -212,6 +232,9 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
                             .site
                             .error("Write count, sum, min, max or average as a collection total"));
                     }
+                    result
+                        .total_order
+                        .push(TotalEntry::Aggregate(result.totals.len()));
                     result.totals.push(Total {
                         function: total.into(),
                         field,
@@ -236,8 +259,12 @@ pub(super) fn parse(source: &str, id: &str) -> Result<Collection, Diagnostic> {
         }
     }
     result.totals_computed = kind::computed_order(&result.named_totals)?;
+    super::formulas::bind_result_types(&mut result.named_totals, &result.totals_computed);
     if result.sources != [Source::Files]
-        && let Some(view) = result.views.iter().find(|view| view.key == "folders")
+        && let Some(view) = result
+            .compiled_views
+            .iter()
+            .find(|view| view.kind == "folders")
     {
         return Err(view.site.error("The folders view requires from: files"));
     }

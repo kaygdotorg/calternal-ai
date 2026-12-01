@@ -189,11 +189,11 @@ pub(crate) fn write(
                         "Hidden kinds are operations-only on this host.",
                     ));
                 }
-                operation(&declaration, actor, "add", None)?;
                 let mut stored = Fields::new();
                 extensions::write_fields(space, actor, &declaration, &fields, true)?;
                 let (added, owned): (Fields, Fields) =
                     fields.into_iter().partition(|(key, _)| key.contains('.'));
+                operation(&declaration, actor, "add", Some(&owned))?;
                 apply_fields(&declaration.fields, &mut stored, owned, true)?;
                 extensions::apply(&added, &mut stored);
                 let escaped = records::escape_body(body.as_deref().unwrap_or(declaration.template));
@@ -522,13 +522,17 @@ fn operation(kind: &Kind, actor: &Actor, action: &str, fields: Option<&Fields>) 
             "This operation requires the kind's declared operation.",
         ));
     }
-    if let (Some(operation), Some(fields)) = (declaration, fields)
-        && let OperationForm::Change(Some(only)) = &operation.form
-        && fields.keys().any(|key| !only.contains(key))
-    {
-        return Err(Error::forbidden(
-            "The built-in operation cannot change those fields.",
-        ));
+    if let (Some(operation), Some(fields)) = (declaration, fields) {
+        let only = match &operation.form {
+            OperationForm::Change(Some(only)) => Some(only),
+            OperationForm::Add { fields, .. } if operation.explicit_fields => Some(fields),
+            _ => None,
+        };
+        if only.is_some_and(|only| fields.keys().any(|key| !only.contains(key))) {
+            return Err(Error::forbidden(
+                "The built-in operation cannot write those fields.",
+            ));
+        }
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Exercise the real storage route and revision 9 Chat bundle in the OS sandbox.
+//! Exercise the real storage route and Chat bundle in the OS sandbox.
 #![cfg(target_os = "linux")]
 
 use calternal_auth::{Auth, AuthConfig};
@@ -511,6 +511,8 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
 #[path = "coded/approval.rs"]
 mod approval;
 
+#[path = "coded/composer.rs"]
+mod composer;
 #[path = "coded/observations.rs"]
 mod observations;
 #[path = "coded/reaction_restart.rs"]

@@ -32,17 +32,6 @@ pub(super) fn check(plugin: &Plugin) -> Result<()> {
             "This host cannot open plugin frames or receive shared inputs.",
         ));
     }
-    if plugin
-        .sidebars
-        .values()
-        .flat_map(|sidebar| &sidebar.entries)
-        .any(|entry| entry.title.is_none())
-    {
-        return Err(Error::forbidden(
-            "This host cannot populate dynamic or folder sidebar entries.",
-        ));
-    }
-
     for kind in plugin.kinds.values() {
         if !kind.protected.is_empty() {
             return Err(Error::forbidden(

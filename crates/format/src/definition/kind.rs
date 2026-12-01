@@ -304,6 +304,7 @@ pub(super) fn parse(
             kind.id.clone()
         }
     }
+    verify_fields(&mut kind, &entries, settings)?;
     for entry in kind.operations.values() {
         if let Some(field) = entry.inputs.get("item")
             && (!field.required
@@ -326,9 +327,10 @@ pub(super) fn parse(
         for input in entry.inputs.values() {
             if let Some(source) = &input.prefill
                 && (!entry.inputs.contains_key("item")
-                    || !kind.fields.get(source).is_some_and(|field| {
-                        field.result_type(&kind.fields).as_ref() == input.field_type.as_ref()
-                    }))
+                    || !kind
+                        .fields
+                        .get(source)
+                        .is_some_and(|field| field.result_type() == input.field_type.as_ref()))
             {
                 return Err(input
                     .site
@@ -347,13 +349,13 @@ pub(super) fn parse(
             .site
             .error("List the operations for an operations-only kind"));
     }
-    verify_fields(&mut kind, &entries, settings)?;
     if let Some(entry) = entries.iter().find(|entry| entry.key == "read position")
-        && kind
-            .read_position
-            .as_ref()
-            .and_then(|key| kind.state.get(key))
-            .is_none_or(|field| field.field_type != Some(FieldType::Anchor))
+        && (!entries.iter().any(|entry| entry.key == "records")
+            || kind
+                .read_position
+                .as_ref()
+                .and_then(|key| kind.state.get(key))
+                .is_none_or(|field| field.field_type != Some(FieldType::Anchor)))
     {
         return Err(entry
             .site
@@ -574,6 +576,8 @@ fn verify_fields(
         }
         .and_then(|field| field.field_type.as_ref())
     })?;
+    super::formulas::bind_result_types(&mut kind.fields, &kind.computed);
+    super::formulas::bind_result_types(&mut kind.records, &kind.record_computed);
     super::formulas::mark_viewer_fields(&mut kind.fields, &kind.computed, settings);
     super::formulas::mark_viewer_fields(&mut kind.records, &kind.record_computed, settings);
     if let Some(field) = kind

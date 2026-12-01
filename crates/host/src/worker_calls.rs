@@ -1,8 +1,9 @@
 //! Dispatches installed code through the same authorized route as session calls.
 mod delivery;
 mod extensions;
+mod invocation;
 
-use crate::declarations::{Plugin, apply_fields};
+use crate::declarations::Plugin;
 use crate::space::Space;
 use crate::{Call, Host, SlotSelection, internal};
 use calternal_format::Operation;
@@ -12,6 +13,7 @@ use calternal_plugin_host::operations::{
 use calternal_types::{Actor, Error, Result, SpaceId, Via};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -105,51 +107,35 @@ impl Space {
         })
     }
 
-    fn select_filler(&self, owner: &str, selection: &SlotSelection) -> Result<SlotGrant> {
+    fn select_filler(
+        &self,
+        invocation: &Invocation,
+        selection: &SlotSelection,
+    ) -> Result<SlotGrant> {
         let denied =
             || Error::forbidden("That plugin does not fill this person-picked operation slot.");
-        self.plugins
-            .get(owner)
-            .and_then(|plugin| plugin.manifest.slots.get(&selection.slot))
+        let owner = invocation.plugin.as_str();
+        let manifest = &self.plugins.get(owner).ok_or_else(denied)?.manifest;
+        let slot = crate::declarations::composer::picker(
+            manifest,
+            &invocation.canonical,
+            &selection.slot,
+        )?;
+        manifest
+            .slots
+            .get(slot)
             .filter(|slot| !slot.picked_by_space)
             .ok_or_else(denied)?;
         let operation = self
             .plugins
             .get(&selection.filler)
-            .and_then(|plugin| plugin.manifest.operation_fill(owner, &selection.slot))
+            .and_then(|plugin| plugin.manifest.operation_fill(owner, slot))
             .ok_or_else(denied)?;
-        // Fills use local declaration references, which may omit the kind.
-        // Resolve against the installed registrations before entering the
-        // route's exclusively qualified operation lookup.
-        let operation = if operation.contains('.') {
-            operation
-        } else {
-            let mut matches = self
-                .code
-                .get(&selection.filler)
-                .ok_or_else(denied)?
-                .registration
-                .calls
-                .iter()
-                .filter(|selector| {
-                    selector
-                        .rsplit_once('.')
-                        .is_some_and(|(_, name)| name == operation)
-                });
-            let qualified = matches.next().ok_or_else(denied)?;
-            if matches.next().is_some() {
-                return Err(denied());
-            }
-            qualified
-        };
-        let target = self.target(&format!("{}.{operation}", selection.filler))?;
+        self.target(operation)?;
         Ok(SlotGrant {
             owner: owner.into(),
-            slot: selection.slot.clone(),
-            operation: format!(
-                "{}.{}.{}",
-                target.plugin, target.definition.id, target.operation.name
-            ),
+            slot: slot.into(),
+            operation: operation.into(),
         })
     }
 
@@ -239,49 +225,6 @@ impl Space {
 
     pub(crate) fn coded(&self, name: &str) -> Result<()> {
         self.target(name).map(|_| ())
-    }
-
-    fn invocation(&self, actor: &Actor, name: &str, input: &Value) -> Result<Invocation> {
-        let target = self.target(name)?;
-        let kind = format!("{}.{}", target.owner, target.definition.id);
-        let selector = if target.extension.is_some() {
-            format!("{kind}.{}", target.operation.name)
-        } else {
-            format!("{}.{}", target.definition.id, target.operation.name)
-        };
-        if target.extension.is_none() && target.operation.condition.is_some() {
-            return Err(Error::forbidden(
-                "Conditional coded operations are outside this host slice.",
-            ));
-        }
-        if !target.operation.inputs.is_empty() {
-            let fields = serde_json::from_value(input.clone())
-                .map_err(|_| Error::invalid_input("Expected the operation's declared inputs."))?;
-            let mut normalized = serde_json::Map::new();
-            apply_fields(&target.operation.inputs, &mut normalized, fields, false)?;
-        }
-        let item = if target.operation.inputs.contains_key("item") {
-            let id = input
-                .get("item")
-                .and_then(Value::as_str)
-                .and_then(|raw| Uuid::parse_str(raw).ok())
-                .ok_or_else(|| Error::invalid_input("Supply the target item UUID under item."))?;
-            let row = self.row(id)?;
-            if row.head.kind != kind {
-                return Err(Error::not_found("Item was not found."));
-            }
-            self.permits(actor, &row.head.kind, false)?;
-            extensions::checked_input(&target, row, input)?;
-            Some(id)
-        } else {
-            None
-        };
-        Ok(Invocation {
-            plugin: target.plugin.into(),
-            selector,
-            canonical: name.to_owned(),
-            item,
-        })
     }
 }
 
@@ -421,7 +364,7 @@ impl Host {
                 {
                     return Ok(Dispatch::Open(output));
                 }
-                let invocation = storage.invocation(&who, &call.call, &call.input)?;
+                let (invocation, input) = storage.invocation(&who, &call.call, &call.input)?;
                 if scope.is_some() && scope != invocation.item {
                     return Err(Error::forbidden(
                         "The operation is outside this run's session.",
@@ -455,7 +398,7 @@ impl Host {
                                 "Only a person can select a slot filler.",
                             ));
                         }
-                        storage.select_filler(&invocation.plugin, selection)
+                        storage.select_filler(&invocation, selection)
                     })
                     .transpose()?;
                 if ancestry.len() >= 8 || ancestry.contains(&invocation.plugin) {
@@ -510,7 +453,7 @@ impl Host {
                         called.definition,
                         &called.operation.name,
                         row.map(|row| &row.fields),
-                        call.input.as_object().unwrap_or(&serde_json::Map::new()),
+                        input.as_object().unwrap_or(&serde_json::Map::new()),
                         None,
                     )?;
                 }
@@ -520,8 +463,14 @@ impl Host {
                     let selected = selection
                         .as_ref()
                         .map(|grant| (&grant.slot, &grant.operation));
-                    let fingerprint =
-                        serde_json::to_vec(&(&call.input, selected)).map_err(internal)?;
+                    let fingerprint = serde_json::to_vec(&(
+                        &call.input,
+                        selected,
+                        call.slot_selection
+                            .as_ref()
+                            .map(|selection| &selection.slot),
+                    ))
+                    .map_err(internal)?;
                     let receipt = storage
                         .receipt_for_effect(
                             &actor_key,
@@ -542,7 +491,10 @@ impl Host {
                     invocation,
                     endpoint,
                     key,
-                    input: call.input,
+                    input: match input {
+                        Cow::Borrowed(_) => call.input,
+                        Cow::Owned(input) => input,
+                    },
                     selection,
                 })
             })

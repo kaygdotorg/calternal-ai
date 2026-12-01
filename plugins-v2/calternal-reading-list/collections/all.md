@@ -8,4 +8,5 @@ sort: added desc
 views:
   list: title, site
   board: read
+    move yes: mark read
 ---

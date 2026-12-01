@@ -31,7 +31,7 @@ pub(in crate::definition) fn views(
         .collect();
     let field_schema = |name: &str| {
         if let Some(field) = collection.fields.get(name) {
-            return field.result_type(&collection.fields);
+            return field.result_type().cloned();
         }
         match name {
             "id" | "kind" => return Some(FieldType::Text),
@@ -41,17 +41,25 @@ pub(in crate::definition) fn views(
         }
         let mut relevant = sources.iter();
         let (_, first) = relevant.next()?;
-        let schema = first.fields.get(name)?.result_type(&first.fields)?;
+        let schema = first.fields.get(name)?.result_type().cloned()?;
         relevant
             .all(|(_, kind)| {
                 kind.fields
                     .get(name)
-                    .and_then(|field| field.result_type(&kind.fields))
+                    .and_then(|field| field.result_type().cloned())
                     .as_ref()
                     == Some(&schema)
             })
             .then_some(schema)
     };
+    collection.group_type = collection
+        .group
+        .as_ref()
+        .and_then(|group| group.result_type(field_schema))
+        .map(|schema| match schema {
+            FieldType::List(inner) => *inner,
+            schema => schema,
+        });
     for view in &mut collection.compiled_views {
         for column in &mut view.columns {
             column.value_type = match &column.source {

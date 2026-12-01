@@ -56,7 +56,7 @@ pub struct Call {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlotSelection {
-    /// Slot ID local to the plugin owning the coded operation.
+    /// Qualified composer slot ID, or the current browser’s local picker ID.
     pub slot: String,
     /// Installed filler plugin ID selected for this slot.
     pub filler: String,
@@ -271,7 +271,12 @@ impl Host {
             ));
         }
         let recipient = match call.call.as_str() {
-            "s.state" if call.input.get("op").and_then(Value::as_str) == Some("set") => {
+            "s.state"
+                if matches!(
+                    call.input.get("op").and_then(Value::as_str),
+                    Some("set" | "perform")
+                ) =>
+            {
                 Some(Some(actor.account))
             }
             _ => None,
@@ -284,7 +289,9 @@ impl Host {
                 return Ok(written.value);
             }
             let output = space.call(&actor, call, chain.change_event.as_deref())?;
-            if let Some(recipient) = recipient {
+            if let Some(recipient) = recipient
+                && output["advanced"] != false
+            {
                 space.live.notify(recipient);
             }
             Ok(output)
