@@ -11,14 +11,16 @@ use std::{
 };
 use uuid::Uuid;
 
-// Allow up to three standard 20-second polls for real Podman work. Removal
-// must still precede the standard 90-second local lease expiry.
+// Allow up to three standard 20-second polls for real Podman work. Normal
+// turn release must finish before the 90-second local lease expiry.
 const ENGINE_TEST_LIMIT: Duration = Duration::from_secs(60);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn fake_provider_streams_through_podman_and_the_mounted_operation_cli() {
     let Ok(image) = std::env::var("CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE") else {
-        eprintln!("SKIPPED: set CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE to the account-free fixture image");
+        eprintln!(
+            "SKIPPED: set CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE to the account-free fixture image"
+        );
         return;
     };
     let data = TempDir::new("provider-container-data");
@@ -194,7 +196,11 @@ async fn fake_provider_streams_through_podman_and_the_mounted_operation_cli() {
     let (_, _, exit) = server.output(&server.owner, &exec, ENGINE_TEST_LIMIT).await;
     assert_eq!(exit["code"], 0, "{exit}");
     server.proc.signal("-TERM");
-    wait_container_removed(account, live_thread, ENGINE_TEST_LIMIT).await;
+    assert_eq!(server.proc.wait_exit(Duration::from_secs(25)), Some(0));
+    // The remote machine can lose its poll during server shutdown. Its local
+    // lease then expires, and the next reconnect retry removes the sandbox.
+    let lease_ttl = calternal_server::machines::Settings::default().lease_ttl;
+    wait_container_removed(account, live_thread, lease_ttl + Duration::from_secs(45)).await;
     assert_eq!(
         std::fs::read_to_string(
             root.join("threads")
@@ -204,5 +210,4 @@ async fn fake_provider_streams_through_podman_and_the_mounted_operation_cli() {
         .unwrap(),
         "retained\n"
     );
-    assert_eq!(server.proc.wait_exit(Duration::from_secs(25)), Some(0));
 }

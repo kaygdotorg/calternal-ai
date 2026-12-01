@@ -1,4 +1,4 @@
-//! Numeric address policy for exact-name CONNECT requests.
+//! Numeric address policy for public CONNECT requests.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
