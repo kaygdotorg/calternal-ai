@@ -48,6 +48,12 @@ release and restores it if the new service fails its readiness check.
 A repeated update to the same commit skips the build. Use the timer service
 journal for update failures.
 
+The release updates the host, web assets and available plugin bundles.
+Installed plugin declarations and data stay with the personal space. A
+new Claude Code program or provider image may require a fresh Owner approval.
+General declaration upgrades for installed plugins are separate from the
+preview release.
+
 To verify the live endpoint without enrolling a passkey, run this from
 the source checkout on the dev VM after installing the workspace dependencies.
 
