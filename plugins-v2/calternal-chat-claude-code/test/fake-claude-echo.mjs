@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import net from "node:net";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
@@ -10,7 +12,7 @@ if (!args.includes("-p")) process.exit(2);
 let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
 
-function egressProbe(host = "api.anthropic.com") {
+function egressProbe(host = "registry.npmjs.org") {
   return new Promise((resolve, reject) => {
     const socket = net.connect(17853, "127.0.0.1");
     let response = Buffer.alloc(0);
@@ -74,12 +76,56 @@ function directProbe() {
   });
 }
 
+async function rotateLogin() {
+  const file = path.join(process.env.HOME, ".claude", ".credentials.json");
+  const { refresh } = JSON.parse(await readFile(file));
+  const socket = net.connect(17853, "127.0.0.1");
+  socket.setTimeout(5000, () => socket.destroy(new Error("fake refresh timed out")));
+  const host = "login.example";
+  socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+  let response = "";
+  let connected = false;
+  try {
+    for await (const chunk of socket) {
+      response += chunk;
+      if (!connected) {
+        const boundary = response.indexOf("\r\n\r\n");
+        if (boundary < 0) continue;
+        if (!response.startsWith("HTTP/1.1 200 ")) throw new Error("fake refresh proxy refused");
+        response = response.slice(boundary + 4);
+        connected = true;
+        socket.write(`${refresh}\n`);
+      }
+      if (response.endsWith("\n")) break;
+    }
+  } finally {
+    socket.destroy();
+  }
+  const next = Number(response.trim());
+  if (!Number.isInteger(next) || next !== refresh + 1) throw new Error("fake refresh rejected");
+  // Rotate with a same-directory rename, as a real provider may do.
+  await writeFile(file + ".next", JSON.stringify({ refresh: next }), { mode: 0o644 });
+  await rename(file + ".next", file);
+  await writeFile(path.join(process.env.HOME, ".claude", "unrelated"), "do not import");
+  return next;
+}
+
 let text = "Echo: " + prompt;
 if (prompt === "egress-check" || prompt === "egress-denied") {
   try {
-    text = "Egress: " + await egressProbe(prompt === "egress-check" ? undefined : "undeclared.invalid");
+    text = "Egress: " + await egressProbe(prompt === "egress-check" ? undefined : "169.254.169.254");
   } catch {
     text = "Egress: refused";
+  }
+} else if (prompt === "rotate-test-login" || prompt === "rotate-then-fail") {
+  text = "Refreshed " + await rotateLogin();
+  if (prompt === "rotate-then-fail") {
+    // The proxy shim is our parent. Simulate an unexpected adapter exit.
+    const status = await readFile(`/proc/${process.ppid}/status`, "utf8");
+    const parent = Number(status.match(/^PPid:[ \t]+(\d+)$/m)?.[1]);
+    if (!Number.isInteger(parent) || parent <= 1) throw new Error("fake adapter PID unavailable");
+    process.kill(parent, "SIGKILL");
+    process.exit(9);
   }
 } else if (prompt === "direct-check") {
   text = "Direct: " + await directProbe();

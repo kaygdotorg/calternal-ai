@@ -24,7 +24,7 @@ pub use definition::{
     Program, ReadAudience, RecordSection, Refusal, RefusalCall, RefusalMatch, Rights, RowEntry,
     RowRole, ShareSource, Sidebar, SidebarDynamic, SidebarEntry, SidebarExtension, Slot, Sort,
     Source, Total, TotalEntry, ViewColumn, evaluate_refusals, parse_agent_rules, parse_plugin,
-    parse_profile_navigation,
+    parse_profile_navigation, same_program_update_surface,
 };
 pub use expr::{
     EvalContext, Expression, QueryRowContext, Row, evaluate, evaluate_bounded, parse_expression,

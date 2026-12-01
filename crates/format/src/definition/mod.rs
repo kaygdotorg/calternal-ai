@@ -31,7 +31,7 @@ pub use collection::{
     TotalEntry, ViewColumn,
 };
 pub use kind::{Editability, ItemForm, Kind};
-pub use manifest::{Manifest, Program, Refusal};
+pub use manifest::{Manifest, Program, Refusal, same_program_update_surface};
 pub use places::{ComposerBindings, Fill, FillBinding, Slot};
 pub use presentation::{PageEntry, RecordSection, RowEntry, RowRole};
 pub use profile::{ProfileNavigation, parse_profile_navigation};

@@ -105,7 +105,6 @@ fn request() -> (StartRun, Actor) {
         root,
         "programs/calternal-provider-claude-code",
         false,
-        ["api.anthropic.com"],
     )
     .unwrap();
     (
@@ -235,7 +234,7 @@ async fn input_is_actor_bound_logs_are_ordered_and_direct_network_is_unavailable
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn declared_host_tunnels_to_the_local_test_server_from_the_fake_provider() {
+async fn public_host_tunnels_to_the_local_test_server_from_the_fake_provider() {
     let _serial = CONTAINER_TEST.lock().await;
     let root = tempfile::tempdir().unwrap();
     let Some(backend) = backend(root.path()).await else {
@@ -361,7 +360,13 @@ exec podman "$@"
     let (request, actor) = request();
     let qualified = "calternal-chat-claude-code.calternal-provider-claude-code";
     let backend = PodmanBackend::new(&engine, root.path(), image())
-        .with_run_sign_in(actor.account, request.space, qualified.into(), credential)
+        .with_run_sign_in(
+            actor.account,
+            request.space,
+            qualified.into(),
+            credential,
+            ".claude/.credentials.json",
+        )
         .unwrap();
     let service = make_service(Arc::new(backend), "127.0.0.1:9".parse().unwrap());
     for (account, space, other_program) in [
@@ -377,7 +382,6 @@ exec podman "$@"
                     .join("../../plugins-v2/calternal-chat-claude-code"),
                 "programs/calternal-provider-claude-code",
                 false,
-                ["api.anthropic.com"],
             )
             .unwrap()
         } else {
@@ -404,10 +408,17 @@ exec podman "$@"
             "/bin/sh",
             "-ec",
             r#"test "$(cat /run/calternal-provider-login/.credentials.json)" = 'test fixture'
+               test -f /home/agent/.claude/.credentials.json
+               test ! -L /home/agent/.claude/.credentials.json
+               test "$(stat -c %a /home/agent/.claude/.credentials.json)" = 600
+               test "$(cat /home/agent/.claude/.credentials.json)" = 'test fixture'
+               printf '{"changed":true}' > /home/agent/.claude/.credentials.json
+               test "$(cat /run/calternal-provider-login/.credentials.json)" = 'test fixture'
                test ! -e /run/calternal-provider-login/unrelated
                ! printf changed >> /run/calternal-provider-login/.credentials.json
                test "$(stat -f -c %T /home/agent)" = tmpfs
-               grep -Eq ' /home/agent tmpfs [^ ]*size=65536k' /proc/mounts
+               grep -Eq ' /home/agent tmpfs [^ ]*size=786432k' /proc/mounts
+               ! grep -Eq ' /home/agent tmpfs [^ ]*noexec' /proc/mounts
                ! touch /opt/outside-tmpfs"#,
         ])
         .output()
@@ -428,7 +439,12 @@ exec podman "$@"
         "Egress: refused"
     );
     service.stop(run.id, &actor).await.unwrap();
-    let _ = run.wait_exit().await;
+    assert!(run.wait_exit().await.error.is_some());
+    service.drain().await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(profile.path().join(".credentials.json")).unwrap(),
+        "rotated synthetic fixture"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -452,7 +468,8 @@ async fn fake_run_uses_a_read_only_root_and_bounded_temporary_writes() {
             r#"if touch /opt/unbounded 2>/dev/null; then exit 1; fi
                if touch /work/unbounded 2>/dev/null; then exit 2; fi
                test "$(stat -f -c %T /home/agent)" = tmpfs
-               grep -Eq ' /home/agent tmpfs [^ ]*size=65536k' /proc/mounts
+               grep -Eq ' /home/agent tmpfs [^ ]*size=786432k' /proc/mounts
+               ! grep -Eq ' /home/agent tmpfs [^ ]*noexec' /proc/mounts
                grep -Eq ' /tmp tmpfs [^ ]*size=16384k' /proc/mounts
                printf fixture > /home/agent/writable"#,
         ])
@@ -487,3 +504,6 @@ async fn startup_sweeps_owned_run_artifacts() {
     assert!(!leftover.exists());
     assert!(outside.exists());
 }
+
+#[path = "run_service/sign_in_rotation.rs"]
+mod run_sign_in_rotation;

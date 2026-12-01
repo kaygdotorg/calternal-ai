@@ -20,7 +20,7 @@ struct FixedResolver {
 impl EgressResolver for FixedResolver {
     fn resolve<'a>(&'a self, host: &'a str) -> BoxFuture<'a, std::io::Result<Vec<IpAddr>>> {
         Box::pin(async move {
-            assert_eq!(host, "api.anthropic.com.");
+            assert!(matches!(host, "api.anthropic.com." | "registry.npmjs.org."));
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(self.addresses.clone())
         })
@@ -48,7 +48,7 @@ async fn proxy_for(
 ) -> (ConnectProxy, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let resolver_calls = Arc::new(AtomicUsize::new(0));
     let dialer_calls = Arc::new(AtomicUsize::new(0));
-    let policy = EgressPolicy::new(["api.anthropic.com"]).unwrap();
+    let policy = EgressPolicy::default();
     let proxy = ConnectProxy::start(
         socket,
         policy,
@@ -82,7 +82,7 @@ async fn request(socket: &std::path::Path, host: &str) -> (UnixStream, Vec<u8>) 
 }
 
 #[tokio::test]
-async fn declared_hostname_connects_to_the_resolved_test_server() {
+async fn public_hostname_connects_to_the_resolved_test_server() {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server_address = server.local_addr().unwrap();
     let resolved = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34));
@@ -98,7 +98,7 @@ async fn declared_hostname_connects_to_the_resolved_test_server() {
         upstream.write_all(b"world").await.unwrap();
     });
 
-    let (mut client, response) = request(&socket, "api.anthropic.com").await;
+    let (mut client, response) = request(&socket, "registry.npmjs.org").await;
     assert!(response.starts_with(b"HTTP/1.1 200"));
     client.write_all(b"hello").await.unwrap();
     let mut reply = [0; 5];
@@ -108,23 +108,6 @@ async fn declared_hostname_connects_to_the_resolved_test_server() {
     server_task.await.unwrap();
     assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
     assert_eq!(dialer_calls.load(Ordering::SeqCst), 1);
-    proxy.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn undeclared_hostname_is_refused_before_dns_or_dial() {
-    let root = tempfile::tempdir().unwrap();
-    let socket = root.path().join("proxy.sock");
-    let (proxy, resolver_calls, dialer_calls) = proxy_for(
-        &socket,
-        vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))],
-        "127.0.0.1:9".parse().unwrap(),
-    )
-    .await;
-    let (_, response) = request(&socket, "unlisted.example").await;
-    assert!(response.starts_with(b"HTTP/1.1 403"));
-    assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(dialer_calls.load(Ordering::SeqCst), 0);
     proxy.shutdown().await.unwrap();
 }
 
@@ -145,6 +128,71 @@ async fn private_dns_answer_is_refused_before_connect() {
     assert!(response.starts_with(b"HTTP/1.1 403"));
     assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
     assert_eq!(dialer_calls.load(Ordering::SeqCst), 0);
+    proxy.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn public_web_checks_every_fresh_answer_before_dialling() {
+    struct ChangedDns {
+        visit: AtomicUsize,
+        private: Vec<IpAddr>,
+    }
+
+    impl EgressResolver for ChangedDns {
+        fn resolve<'a>(&'a self, host: &'a str) -> BoxFuture<'a, std::io::Result<Vec<IpAddr>>> {
+            Box::pin(async move {
+                assert_eq!(host, "registry.example.");
+                let global = "93.184.216.34".parse().unwrap();
+                let visit = self.visit.fetch_add(1, Ordering::SeqCst);
+                Ok(match self.private.get(visit) {
+                    Some(ip) => vec![global, *ip],
+                    None => vec![global],
+                })
+            })
+        }
+    }
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("proxy.sock");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut private: Vec<IpAddr> = [
+        "10.2.0.3",
+        "100.64.0.1",
+        "fd00::1",
+        "fe80::1",
+        "127.0.0.1",
+        "169.254.169.254",
+    ]
+    .map(|ip| ip.parse().unwrap())
+    .into();
+    if let Ok(vpn_address) = std::env::var("CALTERNAL_TEST_VPN_ADDRESS") {
+        private.push(vpn_address.parse().unwrap());
+    }
+    let refused = private.len();
+    let proxy = ConnectProxy::start(
+        &socket,
+        EgressPolicy::default(),
+        Arc::new(ChangedDns {
+            visit: AtomicUsize::new(0),
+            private,
+        }),
+        Arc::new(RedirectDialer {
+            address: server.local_addr().unwrap(),
+            calls: calls.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+
+    for _ in 0..refused {
+        let (_, response) = request(&socket, "registry.example").await;
+        assert!(response.starts_with(b"HTTP/1.1 403"));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let (_client, response) = request(&socket, "registry.example").await;
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     proxy.shutdown().await.unwrap();
 }
 
@@ -171,7 +219,7 @@ async fn stalled_handshakes_have_a_ceiling_and_release_their_slots() {
     let calls = Arc::new(AtomicUsize::new(0));
     let proxy = ConnectProxy::start(
         &socket,
-        EgressPolicy::new(["api.anthropic.com"]).unwrap(),
+        EgressPolicy::default(),
         Arc::new(StalledResolver {
             calls: Arc::clone(&calls),
         }),
@@ -189,11 +237,11 @@ async fn stalled_handshakes_have_a_ceiling_and_release_their_slots() {
         client
     };
     let mut clients = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..8 {
         clients.push(open().await);
     }
     timeout(Duration::from_secs(1), async {
-        while calls.load(Ordering::SeqCst) != 4 {
+        while calls.load(Ordering::SeqCst) != 8 {
             sleep(Duration::from_millis(10)).await;
         }
     })
@@ -203,19 +251,19 @@ async fn stalled_handshakes_have_a_ceiling_and_release_their_slots() {
     let mut byte = [0; 1];
     let result = timeout(Duration::from_millis(500), rejected.read(&mut byte))
         .await
-        .expect("the fifth handshake must be rejected immediately");
+        .expect("the ninth handshake must be rejected immediately");
     assert!(!matches!(result, Ok(1)));
-    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 8);
 
     for mut client in clients {
-        let result = timeout(Duration::from_secs(6), client.read(&mut byte))
+        let result = timeout(Duration::from_secs(11), client.read(&mut byte))
             .await
             .expect("stalled DNS outlived the handshake deadline");
         assert!(!matches!(result, Ok(1)));
     }
     let _next = open().await;
     timeout(Duration::from_secs(1), async {
-        while calls.load(Ordering::SeqCst) != 5 {
+        while calls.load(Ordering::SeqCst) != 9 {
             sleep(Duration::from_millis(10)).await;
         }
     })

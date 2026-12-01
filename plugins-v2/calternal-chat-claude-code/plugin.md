@@ -9,7 +9,6 @@ programs:
 reads: calternal-chat.chats
 calls: calternal-chat.chats.send
 replies: calternal-chat.chats.send
-sends out: api.anthropic.com
 fills:
   calternal-chat:harness: operation start, as "Claude Code"
 ---

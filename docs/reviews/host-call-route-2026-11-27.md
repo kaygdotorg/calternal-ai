@@ -129,9 +129,11 @@ report those runs as `stopped` on replay. Live output is held in memory.
 
 ## Runs
 
-The installed plugin's `programs:` binding supplies the executable and its
-`sends out:` list supplies the exact CONNECT allowlist. Both run inside the
-operator-configured Podman boundary with a disposable provider profile.
+The installed plugin's `programs:` binding supplies the executable. The
+program runs inside the operator-configured Podman boundary with a disposable
+provider profile. CONNECT permits public hosts and checks the resolved
+addresses before dialing. The `sends out:` declaration applies to server
+worker code.
 
 - `s.run.send {id,input}` sends from the starting person or their starting
   harness invocation. `s.run.stop {id}` requires current read access to the

@@ -17,6 +17,7 @@ use tokio::{
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
     pub(super) concurrent: usize,
+    pub(super) connections: usize,
     pub(super) handshake: Duration,
     pub(super) idle: Duration,
     pub(super) lifetime: Duration,
@@ -26,11 +27,12 @@ pub(super) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            concurrent: 4,
-            handshake: Duration::from_secs(5),
-            idle: Duration::from_secs(30),
-            lifetime: Duration::from_secs(180),
-            bytes: 64 * 1024 * 1024,
+            concurrent: 8,
+            connections: 4096,
+            handshake: Duration::from_secs(10),
+            idle: Duration::from_secs(90),
+            lifetime: Duration::from_secs(30 * 60),
+            bytes: 2 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -41,7 +43,8 @@ pub(super) async fn relay(
     early: &[u8],
     budget: &AtomicU64,
     limits: Limits,
-) {
+    shutdown: impl Future<Output = ()>,
+) -> (u64, u64) {
     let (progress, mut last) = watch::channel(Instant::now());
     let mut client = Metered::new(client, budget, &progress);
     let mut upstream = Metered::new(upstream, budget, &progress);
@@ -61,9 +64,11 @@ pub(super) async fn relay(
     };
     tokio::select! {
         biased;
+        () = shutdown => {}
         _ = idle => {}
         _ = timeout(limits.lifetime, transfer) => {}
     }
+    (upstream.transferred, client.transferred)
 }
 
 // Reserve against both directions of all connections before attempting a write.
@@ -72,6 +77,7 @@ struct Metered<'a, S> {
     stream: S,
     budget: &'a AtomicU64,
     progress: &'a watch::Sender<Instant>,
+    transferred: u64,
 }
 
 impl<'a, S> Metered<'a, S> {
@@ -80,6 +86,7 @@ impl<'a, S> Metered<'a, S> {
             stream,
             budget,
             progress,
+            transferred: 0,
         }
     }
 }
@@ -120,6 +127,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Metered<'_, S> {
         };
         self.budget.fetch_add(reserved - written, Ordering::Relaxed);
         if written > 0 {
+            self.transferred += written;
             self.progress.send_replace(Instant::now());
         }
         result
@@ -170,7 +178,18 @@ mod tests {
             drop(client);
             drop(server);
         };
-        tokio::join!(relay(proxy, upstream, b"abc", &budget, limits), first);
+        let (counts, ()) = tokio::join!(
+            relay(
+                proxy,
+                upstream,
+                b"abc",
+                &budget,
+                limits,
+                std::future::pending()
+            ),
+            first,
+        );
+        assert_eq!(counts, (3, 2));
         assert_eq!(budget.load(Ordering::Relaxed), 3);
 
         let (_client, proxy, upstream, mut server) = connections().await;
@@ -179,7 +198,18 @@ mod tests {
             server.read_to_end(&mut data).await.unwrap();
             assert_eq!(data, b"123");
         };
-        tokio::join!(relay(proxy, upstream, b"123456", &budget, limits), second);
+        let (counts, ()) = tokio::join!(
+            relay(
+                proxy,
+                upstream,
+                b"123456",
+                &budget,
+                limits,
+                std::future::pending()
+            ),
+            second,
+        );
+        assert_eq!(counts, (3, 0));
         assert_eq!(budget.load(Ordering::Relaxed), 0);
     }
 
@@ -201,7 +231,14 @@ mod tests {
             let started = Instant::now();
             timeout(
                 Duration::from_secs(1),
-                relay(proxy, upstream, &[], &budget, limits),
+                relay(
+                    proxy,
+                    upstream,
+                    &[],
+                    &budget,
+                    limits,
+                    std::future::pending(),
+                ),
             )
             .await
             .expect("inactive peer should lose its tunnel");

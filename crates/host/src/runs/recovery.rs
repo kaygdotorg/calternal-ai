@@ -1,6 +1,6 @@
 //! Durable terminal outcomes for runs whose process and pipes are host-owned.
 
-use super::Run;
+use super::{Run, log::Replies};
 use crate::space::{Receipt, Space};
 use crate::{Host, internal, reactions::Observations, worker_calls::Chain};
 use calternal_machine::protocol::ExitInfo;
@@ -21,6 +21,13 @@ CREATE INDEX IF NOT EXISTS run_lifecycle_age ON run_lifecycle(at);
 
 const MESSAGE: &str = "The host restarted and stopped this agent run.";
 const LIMIT: i64 = 32;
+
+/// Durable process and reply status served after the in-memory log is gone.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Outcome {
+    pub(super) exit: ExitInfo,
+    pub(super) replies: Replies,
+}
 
 pub(super) fn save_start(
     storage: &mut Space,
@@ -165,15 +172,18 @@ pub(crate) fn record_interruption(db: &Connection, id: Uuid, notice: &str) -> Re
     store_exit(
         db,
         id,
-        &ExitInfo {
-            error: Some(MESSAGE.into()),
-            ..ExitInfo::default()
+        &Outcome {
+            exit: ExitInfo {
+                error: Some(MESSAGE.into()),
+                ..ExitInfo::default()
+            },
+            replies: Replies::default(),
         },
         Some(notice),
     )
 }
 
-fn store_exit(db: &Connection, id: Uuid, outcome: &ExitInfo, notice: Option<&str>) -> Result<()> {
+fn store_exit(db: &Connection, id: Uuid, outcome: &Outcome, notice: Option<&str>) -> Result<()> {
     db.execute(
         "UPDATE run_lifecycle SET outcome=?2,notice=?3 WHERE id=?1 AND outcome IS NULL",
         params![
@@ -186,15 +196,20 @@ fn store_exit(db: &Connection, id: Uuid, outcome: &ExitInfo, notice: Option<&str
     Ok(())
 }
 
-pub(super) async fn finish(host: &Arc<Host>, run: &Run, outcome: ExitInfo) -> Result<()> {
+pub(super) async fn finish(
+    host: &Arc<Host>,
+    run: &Run,
+    exit: ExitInfo,
+    replies: Replies,
+) -> Result<()> {
     let id = run.grant.id;
     host.run_storage(run.actor.clone(), run.grant.space, move |space| {
-        store_exit(&space.db, id, &outcome, None)
+        store_exit(&space.db, id, &Outcome { exit, replies }, None)
     })
     .await
 }
 
-pub(super) fn outcome(space: &Space, actor: &Actor, id: Uuid) -> Result<Option<ExitInfo>> {
+pub(super) fn outcome(space: &Space, actor: &Actor, id: Uuid) -> Result<Option<Outcome>> {
     let entry: Option<(String, String)> = space.db.query_row(
         "SELECT target,outcome FROM run_lifecycle WHERE id=?1 AND account=?2 AND outcome IS NOT NULL",
         params![id.to_string(), actor.account.to_string()],

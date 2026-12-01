@@ -31,7 +31,7 @@ pub(super) fn apply(
         "--env".into(),
         "HOME=/home/agent".into(),
         "--tmpfs".into(),
-        "/home/agent:mode=0700,size=64m,nosuid,nodev,noexec".into(),
+        "/home/agent:mode=0700,size=768m,nosuid,nodev,exec".into(),
         "--tmpfs".into(),
         "/tmp:mode=1777,size=16m,nosuid,nodev,noexec".into(),
         "--tmpfs".into(),

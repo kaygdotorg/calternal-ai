@@ -85,10 +85,16 @@ person and rechecks that person's read access to the run target before sending
 each batch.
 
 The `run_log` response contains `sub`, `run`, `offset`, `chunks`, and
-`stopped`. Each chunk has an increasing offset and either
+`stopped`, and `terminal`. Each chunk has an increasing offset and either
 `event: "data"` with its stream and base64 bytes, or `event: "exit"` with
 the process status. A subscription starts with a batch even when the run
-has yet to emit output. The terminal batch sets `stopped`. Reconnect with
-the last offset to receive only the suffix. An offset older than retained
+has yet to emit output. The terminal batch sets `stopped` and supplies
+`terminal: { code, signal, process_error, replies: { expected, stored, failed } }`.
+`terminal` is null while the run is active. The reply counts come from
+host publication, and a failed append can accompany a successful exit.
+Clear the active run state whenever the terminal result arrives.
+Reconnect with
+the last offset to receive only the suffix and the terminal result if
+available. An offset older than retained
 output returns `conflict`. The host retains up to 256 chunks or 1 MiB per
 run, and removes the in-memory logs on restart.

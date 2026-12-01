@@ -42,6 +42,17 @@ impl Fixture {
     }
 
     async fn with_runtime(configure: impl FnOnce(WorkerRuntime) -> WorkerRuntime) -> Self {
+        Self::configured(None, configure).await
+    }
+
+    async fn with_extra_source(extra: Option<(String, PathBuf)>) -> Self {
+        Self::configured(extra, WorkerRuntime::with_fixture_wait).await
+    }
+
+    async fn configured(
+        extra: Option<(String, PathBuf)>,
+        configure: impl FnOnce(WorkerRuntime) -> WorkerRuntime,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let auth_dir = root.path().join("auth");
         let auth = tokio::task::spawn_blocking(move || {
@@ -69,7 +80,14 @@ impl Fixture {
         let host = Arc::new(
             Host::new(root.path().into(), auth.clone(), 7)
                 .unwrap()
-                .with_worker_runtime(configure(runtime)),
+                .with_worker_runtime(configure(runtime))
+                .with_plugin_sources(
+                    std::iter::once((
+                        "calternal-chat-claude-code".into(),
+                        checkout().join("plugins-v2/calternal-chat-claude-code"),
+                    ))
+                    .chain(extra),
+                ),
         );
         Self {
             _root: root,
@@ -318,6 +336,181 @@ async fn child_exit_cannot_leave_half_of_a_real_write() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn chat_harness_refusal_reuses_the_record_receipt() {
+    let f = Fixture::new().await;
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
+    let item = f.chat().await;
+    for _ in 0..2 {
+        let error = f.call(f.owner.into(), "calternal-chat.chats.send",
+            json!({"item":item,"text":"For the harness","harness":"calternal-chat-claude-code.runs.start"}),
+            Some("send-start")).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Forbidden);
+    }
+    let data = f
+        .call(f.owner.into(), "s.read", json!({"item":item}), None)
+        .await
+        .unwrap();
+    assert_eq!(data["records"].as_array().unwrap().len(), 1);
+}
+
+fn harness_bundle(root: &Path, plugin: &str, title: &str, fills_chat_slot: bool) {
+    let fill = if fills_chat_slot {
+        "fills:\n  calternal-chat:harness: operation runs.start, as \"Test harness\"\n"
+    } else {
+        ""
+    };
+    std::fs::write(
+        root.join("plugin.md"),
+        format!("---\nplugin: {plugin}\nname: {title}\nversion: 1.0.0\nformat: 1\n{fill}---\n"),
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("kinds")).unwrap();
+    std::fs::write(
+        root.join("kinds/runs.md"),
+        format!("---\nkind: runs\nname: Run\nformat: 1\nfolder: {title}\neditable: operations\nfields:\n  title: text, required\noperations:\n  add: title\n  start: code\n  other: code\n---\nRecords which operation was called.\n"),
+    ).unwrap();
+    std::fs::write(
+        root.join("operations.ts"),
+        format!(r#"
+          import {{ on }} from "@calternal/plugin-sdk";
+          export const start = on.call("runs.start", async ({{ prompt }}: {{ prompt: string }}, s) =>
+              s.write([{{ add: {{ kind: "{plugin}.runs", fields: {{ title: prompt }} }} }}]));
+          export const other = on.call("runs.other", async (_, s) =>
+              s.write([{{ add: {{ kind: "{plugin}.runs", fields: {{ title: "wrong operation" }} }} }}]));
+        "#),
+    ).unwrap();
+}
+
+#[tokio::test]
+async fn coded_gesture_binds_slot_selection_before_delivery() {
+    let f = Fixture::new().await;
+    f.install(checkout().join("plugins-v2/calternal-chat"))
+        .await
+        .unwrap();
+    let selected = tempfile::tempdir().unwrap();
+    harness_bundle(
+        selected.path(),
+        "selected-harness",
+        "Selected harness",
+        true,
+    );
+    f.install(selected.path().to_owned()).await.unwrap();
+    let catalog = f
+        .call(f.owner.into(), "s.declarations", json!({}), None)
+        .await
+        .unwrap();
+    let plugins = catalog["plugins"].as_array().unwrap();
+    let chat_plugin = plugins
+        .iter()
+        .find(|plugin| plugin["id"] == "calternal-chat")
+        .unwrap();
+    let provider = plugins
+        .iter()
+        .find(|plugin| plugin["id"] == "selected-harness")
+        .unwrap();
+    assert_eq!(
+        chat_plugin["slots"]["harness"]["fillers"][0]["label"],
+        "Test harness"
+    );
+    assert_eq!(
+        provider["fills"]["calternal-chat:harness"]["label"],
+        "Test harness"
+    );
+    let neighbor = tempfile::tempdir().unwrap();
+    harness_bundle(neighbor.path(), "neighbor", "Neighbor", false);
+    f.install(neighbor.path().to_owned()).await.unwrap();
+    let chat = f.chat().await;
+
+    let (_, credential) = f.browser_credential().await;
+    let send = |key: Option<&str>, filler: Option<&str>, hint: Option<&str>| {
+        let mut envelope = json!({
+            "call":"calternal-chat.chats.send",
+            "idempotency_key":key,
+            "input":{"item":chat,"text":"For the selected harness"}
+        });
+        if let Some(filler) = filler {
+            envelope["slot_selection"] = json!({"slot":"harness","filler":filler});
+        }
+        if let Some(hint) = hint {
+            envelope["input"]["harness"] = json!(hint);
+        }
+        f.host.clone().session_call(
+            &credential,
+            f.space,
+            serde_json::from_value(envelope).unwrap(),
+        )
+    };
+
+    assert_eq!(
+        send(None, Some("selected-harness"), None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+
+    let receipt = send(Some("selected"), Some("selected-harness"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(Some("selected"), Some("selected-harness"), None)
+            .await
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        send(Some("selected"), None, None).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    for (key, filler, hint) in [
+        ("non-filler", Some("neighbor"), Some("neighbor.runs.start")),
+        (
+            "different-operation",
+            Some("selected-harness"),
+            Some("selected-harness.runs.other"),
+        ),
+        (
+            "plugin-input-only",
+            None,
+            Some("selected-harness.runs.start"),
+        ),
+    ] {
+        let error = send(Some(key), filler, hint).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Forbidden, "{key}");
+    }
+
+    let runs = f
+        .call(
+            f.owner.into(),
+            "s.query",
+            json!({"from":"selected-harness.runs"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(runs["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        runs["rows"][0]["fields"]["title"],
+        receipt["changes"][0]["link"]
+    );
+    let neighbor = f
+        .call(
+            f.owner.into(),
+            "s.query",
+            json!({"from":"neighbor.runs"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(neighbor["rows"].as_array().unwrap().is_empty());
+}
+
+#[path = "coded/approval.rs"]
+mod approval;
+
 #[path = "coded/composer.rs"]
 mod composer;
 #[path = "coded/observations.rs"]
@@ -328,97 +521,8 @@ mod reaction_restart;
 mod runs;
 use observations::observer;
 
-#[tokio::test]
-async fn coded_route_rejects_two_part_alias() {
-    let f = Fixture::new().await;
-    f.install(checkout().join("plugins-v2/calternal-chat"))
-        .await
-        .unwrap();
-    let item = f.chat().await;
-    let alias = f
-        .call(
-            f.owner.into(),
-            "calternal-chat.rename",
-            json!({
-                "item":item, "title":"Alias",
-            }),
-            None,
-        )
-        .await;
-    assert_eq!(alias.unwrap_err().code, ErrorCode::Forbidden);
-}
-
-#[tokio::test]
-async fn coded_worker_process_admission_is_shared_within_one_space() {
-    let f = Fixture::new().await;
-    let second = f.auth.create("Another owner").await.unwrap().id;
-    let auth = f.auth.clone();
-    let second_space = tokio::task::spawn_blocking(move || {
-        auth.spaces()
-            .list(second)
-            .unwrap()
-            .into_iter()
-            .find(|space| space.personal)
-            .unwrap()
-            .id
-    })
-    .await
-    .unwrap();
-    let roots = tempfile::tempdir().unwrap();
-    let mut endpoints = Vec::new();
-    for index in 0..5 {
-        let id = format!("worker-{index}");
-        let path = roots.path().join(&id);
-        std::fs::create_dir_all(path.join("kinds")).unwrap();
-        std::fs::write(
-            path.join("plugin.md"),
-            format!("---\nplugin: {id}\nname: Worker {index}\nversion: 1.0.0\nformat: 1\n---\n"),
-        )
-        .unwrap();
-        std::fs::write(path.join("kinds/jobs.md"),
-            "---\nkind: jobs\nname: Jobs\nformat: 1\nhidden: keep 7d\nfields:\n  title: text, required\noperations:\n  ping: code\n---\nTest worker admission.\n"
-        ).unwrap();
-        std::fs::write(path.join("operations.ts"),
-            "import { on } from '@calternal/plugin-sdk'; export const ping = on.call('jobs.ping', () => 'ready');"
-        ).unwrap();
-        f.install(path.clone()).await.unwrap();
-        endpoints.push((id, path));
-    }
-    for (id, _) in &endpoints[..4] {
-        let result = f
-            .call(f.owner.into(), &format!("{id}.jobs.ping"), json!({}), None)
-            .await
-            .unwrap();
-        assert_eq!(result, "ready");
-    }
-    let (extra, path) = endpoints.last().unwrap();
-    let endpoint = format!("{extra}.jobs.ping");
-    let overflow = f.call(f.owner.into(), &endpoint, json!({}), None).await;
-    assert_eq!(overflow.unwrap_err().code, ErrorCode::RetryAfter);
-
-    let host = f.host.clone();
-    let path = path.clone();
-    tokio::task::spawn_blocking(move || host.install_local(second, second_space, &path, true))
-        .await
-        .unwrap()
-        .unwrap();
-    let result = f
-        .host
-        .clone()
-        .trusted_call(
-            second.into(),
-            second_space,
-            Call {
-                call: endpoint,
-                input: json!({}),
-                idempotency_key: None,
-                slot_selection: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(result, "ready");
-}
+#[path = "coded/routing.rs"]
+mod routing;
 
 #[path = "coded/extensions.rs"]
 mod extensions;

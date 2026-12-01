@@ -1,7 +1,7 @@
 //! Host-side CONNECT egress for harness containers.
 //!
 //! The container has no network interface. Its loopback bridge forwards CONNECT
-//! bytes over a mounted Unix socket; this module checks each declared hostname,
+//! bytes over a mounted Unix socket; this module checks the destination,
 //! resolves it on the host for every connection, refuses unsafe answers, and
 //! dials the already-checked address without resolving again.
 mod policy;
@@ -9,7 +9,6 @@ mod tunnel;
 use crate::sandbox::BoxFuture;
 pub(crate) use policy::exclusions;
 use std::{
-    collections::HashSet,
     io,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -22,7 +21,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UnixListener, UnixStream},
-    sync::{Semaphore, oneshot},
+    sync::{Semaphore, oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
 use tunnel::Limits;
@@ -30,7 +29,7 @@ use tunnel::Limits;
 const MAX_CONNECT_HEADERS: usize = 16 * 1024;
 const MAX_SYSTEM_DNS_JOBS_PER_RUN: usize = 4;
 
-/// Resolves a declared hostname on the host for each CONNECT request.
+/// Resolves a destination hostname on the host for each CONNECT request.
 pub trait EgressResolver: Send + Sync + 'static {
     /// Resolve an absolute DNS name, including its trailing root label.
     /// Return all current addresses for the name. The proxy rejects
@@ -90,31 +89,13 @@ impl EgressDialer for TcpDialer {
     }
 }
 
-/// Exact host allowlist taken from the installed plugin outbound declaration.
-#[derive(Clone, Debug)]
+/// Public CONNECT egress, with additional operator-defined address exclusions.
+#[derive(Clone, Debug, Default)]
 pub struct EgressPolicy {
-    hosts: HashSet<String>,
     exclusions: Arc<[ipnet::IpNet]>,
 }
 
 impl EgressPolicy {
-    /// Build an exact DNS-name allowlist. IP literals, wildcards, local names,
-    /// malformed labels and names with a trailing dot are refused.
-    pub fn new<I, S>(hosts: I) -> Result<Self, EgressError>
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        let mut allowed = HashSet::new();
-        for host in hosts {
-            allowed.insert(normalize_hostname(host.as_ref())?);
-        }
-        Ok(Self {
-            hosts: allowed,
-            exclusions: Arc::default(),
-        })
-    }
-
     pub(crate) fn excluding(mut self, exclusions: Arc<[ipnet::IpNet]>) -> Self {
         self.exclusions = exclusions;
         self
@@ -127,18 +108,11 @@ impl EgressPolicy {
                 .iter()
                 .any(|prefix| prefix.contains(&address))
     }
-
-    fn allows(&self, host: &str) -> bool {
-        self.hosts.contains(host)
-    }
 }
 
 /// A host-side proxy start or policy failure.
 #[derive(Debug, thiserror::Error)]
 pub enum EgressError {
-    /// A declared host is not a canonical public DNS name.
-    #[error("invalid outbound hostname")]
-    InvalidHost,
     /// Invalid or oversized operator exclusion list.
     #[error("invalid egress exclusion CIDRs")]
     InvalidExclusions,
@@ -191,6 +165,8 @@ impl ConnectProxy {
             let mut connections = JoinSet::new();
             let budget = Arc::new(AtomicU64::new(limits.bytes));
             let policy = Arc::new(policy);
+            let (closing, _) = watch::channel(false);
+            let mut accepted_count = 0;
             loop {
                 tokio::select! {
                     biased;
@@ -198,22 +174,27 @@ impl ConnectProxy {
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept() => match accepted {
                         Ok((client, _)) => {
-                            if connections.len() >= limits.concurrent || budget.load(Ordering::Relaxed) == 0 {
+                            if accepted_count >= limits.connections
+                                || connections.len() >= limits.concurrent
+                                || budget.load(Ordering::Relaxed) == 0
+                            {
                                 continue;
                             }
+                            accepted_count += 1;
+                            let closing = closing.subscribe();
                             let policy = Arc::clone(&policy);
                             let resolver = Arc::clone(&resolver);
                             let dialer = Arc::clone(&dialer);
                             let budget = Arc::clone(&budget);
                             connections.spawn(async move {
-                                serve_connection(client, &policy, resolver.as_ref(), dialer.as_ref(), &budget, limits).await;
+                                serve_connection(client, &policy, resolver.as_ref(), dialer.as_ref(), &budget, limits, closing).await;
                             });
                         }
                         Err(_) => break,
                     },
                 }
             }
-            connections.abort_all();
+            closing.send_replace(true);
             while connections.join_next().await.is_some() {}
         });
         Ok(Self {
@@ -258,12 +239,32 @@ async fn serve_connection(
     dialer: &dyn EgressDialer,
     budget: &AtomicU64,
     limits: Limits,
+    mut closing: watch::Receiver<bool>,
 ) {
+    let shutdown = async {
+        let _ = closing.wait_for(|closing| *closing).await;
+    };
+    tokio::pin!(shutdown);
     let connect = handshake(&mut client, policy, resolver, dialer);
-    if let Ok(Some((upstream, request, header_end))) =
-        tokio::time::timeout(limits.handshake, connect).await
-    {
-        tunnel::relay(client, upstream, &request[header_end..], budget, limits).await;
+    let connected = tokio::select! {
+        biased;
+        () = &mut shutdown => return,
+        result = tokio::time::timeout(limits.handshake, connect) => result,
+    };
+    if let Ok(Some((host, upstream, request, header_end))) = connected {
+        let (to_upstream, to_run) = tunnel::relay(
+            client,
+            upstream,
+            &request[header_end..],
+            budget,
+            limits,
+            shutdown,
+        )
+        .await;
+        let _ = tokio::task::spawn_blocking(move || {
+            eprintln!("harness egress bytes {host} to_upstream {to_upstream} to_run {to_run}");
+        })
+        .await;
     }
 }
 
@@ -272,7 +273,7 @@ async fn handshake(
     policy: &EgressPolicy,
     resolver: &dyn EgressResolver,
     dialer: &dyn EgressDialer,
-) -> Option<(TcpStream, Vec<u8>, usize)> {
+) -> Option<(String, TcpStream, Vec<u8>, usize)> {
     let mut request = Vec::with_capacity(1024);
     let mut buffer = [0_u8; 2048];
     let mut checked = 0;
@@ -299,11 +300,6 @@ async fn handshake(
         refuse(client, "400 Bad Request").await;
         return None;
     };
-    if !policy.allows(&host) {
-        eprintln!("harness egress refused undeclared host {host}");
-        refuse(client, "403 Forbidden").await;
-        return None;
-    }
     let absolute_name = format!("{host}.");
     let addresses = match resolver.resolve(&absolute_name).await {
         Ok(addresses) if !addresses.is_empty() => addresses,
@@ -331,7 +327,7 @@ async fn handshake(
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await
         .ok()?;
-    Some((upstream, request, header_end))
+    Some((host, upstream, request, header_end))
 }
 
 async fn refuse(client: &mut UnixStream, status: &str) {
@@ -361,7 +357,7 @@ fn parse_connect(headers: &[u8]) -> Option<String> {
     if host.contains(':') || port != "443" {
         return None;
     }
-    let host = normalize_hostname(host).ok()?;
+    let host = calternal_format::outbound_dns_name(host)?;
     let mut found_host = false;
     for line in lines {
         let (name, value) = line.split_once(':')?;
@@ -383,7 +379,7 @@ fn parse_connect(headers: &[u8]) -> Option<String> {
             let (header_host, header_port) = value.trim().rsplit_once(':')?;
             if header_port != "443"
                 || header_host.contains(':')
-                || normalize_hostname(header_host).ok()? != host
+                || calternal_format::outbound_dns_name(header_host)? != host
             {
                 return None;
             }
@@ -396,18 +392,13 @@ fn header_token(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
-fn normalize_hostname(host: &str) -> Result<String, EgressError> {
-    calternal_format::outbound_dns_name(host).ok_or(EgressError::InvalidHost)
-}
-
 #[cfg(test)]
 mod policy_tests {
     use super::*;
 
     #[test]
     fn addresses_require_global_unicast_and_operator_exclusions_are_additive() {
-        let policy = EgressPolicy::new(["example.com"])
-            .unwrap()
+        let policy = EgressPolicy::default()
             .excluding(exclusions("93.184.216.0/24, 2606:4700::/32").unwrap());
         for address in [
             "127.0.0.1",
@@ -442,10 +433,15 @@ mod policy_tests {
     }
 
     #[test]
-    fn hostname_policy_is_exact_and_ascii_canonical() {
+    fn connect_requires_an_ascii_dns_name() {
+        let connect = |host| {
+            parse_connect(
+                format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n").as_bytes(),
+            )
+        };
         assert_eq!(
-            normalize_hostname("API.Example.com").unwrap(),
-            "api.example.com"
+            connect("API.Example.com").as_deref(),
+            Some("api.example.com")
         );
         for host in [
             "127.0.0.1",
@@ -458,7 +454,7 @@ mod policy_tests {
             "127.1",
             "0127.0.0.1",
         ] {
-            assert!(normalize_hostname(host).is_err(), "{host}");
+            assert!(connect(host).is_none(), "{host}");
         }
     }
 }

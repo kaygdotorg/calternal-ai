@@ -11,8 +11,8 @@ impl PodmanBackend {
         harness: Option<&'a crate::protocol::HarnessSandbox>,
         plugin_root: Option<&'a Path>,
         egress_directory: Option<&'a Path>,
-        credential: Option<&'a Path>,
-    ) -> BoxFuture<'a, SandboxResult<Arc<dyn Sandbox>>> {
+        credential: Option<StagedSignIn>,
+    ) -> BoxFuture<'a, SandboxResult<Arc<PodmanSandbox>>> {
         Box::pin(async move {
             let root = self.canonical_root().await?;
             let name = Self::container_name(spec.account_id, spec.thread_id);
@@ -116,7 +116,7 @@ impl PodmanBackend {
                         &mut args,
                         plugin_root.expect("run plugin root"),
                         sockets,
-                        credential,
+                        credential.as_ref().map(|lease| lease.mount.as_path()),
                         &memory,
                     );
                     None
@@ -269,16 +269,31 @@ impl PodmanBackend {
                 } else {
                     None
                 };
+                #[cfg(target_os = "linux")]
+                let sign_in = if let Some(lease) = credential {
+                    let family = family.as_ref().expect("mediated run with sign-in");
+                    match family.run_home().await {
+                        Ok(home) => Some(tokio::sync::Mutex::new(Some((lease, home)))),
+                        Err(error) => {
+                            ownership::remove(&self.podman, &[&container]).await?;
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    None
+                };
                 Ok(Arc::new(PodmanSandbox {
                     #[cfg(target_os = "linux")]
                     family,
+                    #[cfg(target_os = "linux")]
+                    sign_in,
                     podman: self.podman.clone(),
                     container,
                     dir,
                     clients: Mutex::new(HashSet::new()),
                     worker: spec.worker.is_some(),
                     broker,
-                }) as Arc<dyn Sandbox>)
+                }))
             }
             .await;
             if result.is_err() && spec.worker.is_some() {

@@ -6,10 +6,10 @@ heads, record authors, private viewer state and retry receipts in a
 per-space SQLite ledger. The query index can be rebuilt from the ledger
 and the Markdown.
 
-Run `calternal-host serve ROOT ORIGIN ADDRESS` with a dedicated root.
+Run `calternal-host serve ROOT ORIGIN ADDRESS [BUNDLES...]` with a dedicated root.
 `calternal-host install ROOT ORIGIN OWNER SPACE DIRECTORY [--official]`
-installs a bundle from the local operator's terminal when the serving
-process has released the space. The owner must already have an account
+installs a bundle with no declared programs or outbound destinations from
+the local operator's terminal when the serving process has released the space. The owner must already have an account
 and a personal space in the root's auth directory. Set
 `CALTERNAL_RECEIPT_RETENTION_DAYS` to a positive whole number to override
 the seven-day default.
@@ -102,6 +102,35 @@ sandbox tests. For a focused dev VM run:
 Bubblewrap and Node come from the pinned dev shell. Set
 `CALTERNAL_TEST_BWRAP` or `CALTERNAL_TEST_NODE` to override their paths.
 
+## Owner approval for programs and outbound destinations
+
+Supply trusted local bundle directories, named by plugin ID, after the
+address in the serve command. The Owner's session can use these host calls.
+
+- `s.plugins.list` with `{}` returns the operator's candidate IDs and whether
+  each is installed.
+- `s.plugins.inspect` with `{"plugin":"<id>"}` returns the name, version,
+  description, source, and the current and requested program bindings,
+  server-worker destinations and runner image ID. Show the bundle fingerprint change when
+  executable bytes change under the same binding. `current` is null for a new install.
+  Show the requested authority and wait for the Owner to approve it.
+- `s.plugins.apply` with `{"plugin":"<id>","approval":"<value from inspect>"}`
+  applies the exact inspected bundle. An expired review returns a conflict.
+  Fetch a new review and ask the Owner again. The person selects the harness
+  separately when sending a message.
+
+The review binds a bounded bundle snapshot, the immutable runner image ID
+and the current installation revision. The ledger keeps one approval row
+per privileged plugin, with the installation digest stored only in the
+installation row. An update replaces the approval in the same durable
+publication as the new digest. The program update path accepts changes to
+programs, destinations, version, and description. Kind definitions and
+worker code updates need the general plugin upgrade path. Apply a program
+update after active runs in the space stop. A program cannot start until
+the Owner has approved it with the configured image ID. Runs can reach public
+HTTPS hosts through the machine proxy. The proxy blocks the service's private
+networks and operator exclusions.
+
 ## Harness runs on Linux
 
 Set `CALTERNAL_RUN_IMAGE` to a local provider image to enable the Podman
@@ -114,9 +143,15 @@ Start, input and Stop use the [host call route](../../docs/reviews/host-call-rou
 Run output uses the [live window socket](../../docs/reviews/live-window-protocol-2026-11-27.md).
 Input receipts report `queued` when the adapter channel accepts them. Stop
 fences host callbacks before terminating the process family. Removing the
-target also fences and terminates its runs.
+target also fences and terminates its runs. A stopped `run_log` frame
+carries `terminal` with `code`, `signal`, `process_error` and `replies`.
+`replies.expected` indicates a bound reply operation. `replies.stored`
+counts host-confirmed reply appends. `replies.failed` counts attempted
+replies that the host could not confirm. A zero stored count means the
+browser has no confirmed reply. Leave the active run state on any terminal
+frame. The summary is also present when reconnecting at its final offset.
 After a host restart, a repeated start request returns the original run ID
-with status `stopped`. The live log starts empty with the new host process.
+with status `stopped`. The host retains the terminal result after restart. Earlier stream chunks are ephemeral.
 
 ## Disposable Chat preview
 
@@ -125,9 +160,9 @@ builds the web client, standalone host and fake provider under the shared
 build lock. It serves the client on a free loopback port and prints its URL
 and a private first-owner code file path. Open the URL locally or forward
 that same port over SSH. Complete passkey enrollment with the code from the
-file. The host installs Chat, its harness, Reading List and Tasks into
-the owner's space at sign-in or on an authenticated session-status check.
-Existing bundles are left in place. Stop the preview with Ctrl+C.
+file. The host seeds Chat, Reading List and Tasks at sign-in or on an
+authenticated session-status check. The harness is a candidate for Owner
+approval. Stop the preview with Ctrl+C.
 
 The [persistent development preview](../../docs/dev-chat-preview.md) uses a
 loopback user service and immutable release image IDs. A temporary failure to

@@ -6,6 +6,22 @@ export const runText = "hold: live log";
 export const runKey = "host-run-log";
 export const slot = { slot: "harness", filler: "calternal-chat-claude-code" };
 
+// The fixture acts as its disposable Owner. The approval screen can use these calls.
+export function approveHarness(page, space) {
+  return page.evaluate(async ({ space, plugin }) => {
+    async function call(name, input) {
+      const response = await fetch(`/v1/spaces/${space}/call`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ call: name, input }),
+      });
+      if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
+      return (await response.json()).result;
+    }
+    const review = await call("s.plugins.inspect", { plugin });
+    if (!review.current) await call("s.plugins.apply", { plugin, approval: review.approval });
+  }, { space, plugin: slot.filler });
+}
+
 export async function verifyRunLog(page, item) {
   const proof = await page.evaluate(async ({ item, runText, runKey, slot, waitMs }) => {
     const { space } = window.host.session;
@@ -82,13 +98,15 @@ export async function verifyRunLog(page, item) {
       const resumed = await subscribe(run.id, offset);
       const suffix = [];
       let stopped = false;
+      let terminal;
       while (!stopped) {
         const frame = await resumed.next();
         stopped = frame.stopped;
+        terminal = frame.terminal;
         suffix.push(...frame.chunks);
       }
       resumed.close();
-      return { run: run.id, chunks, offset, suffix: suffix.map(({ offset }) => offset), exit: suffix.at(-1)?.event };
+      return { run: run.id, chunks, offset, suffix: suffix.map(({ offset }) => offset), exit: suffix.at(-1), terminal };
     }
     let timer;
     try {
@@ -103,7 +121,10 @@ export async function verifyRunLog(page, item) {
     }
   }, { item, runText, runKey, slot, waitMs: HOST_EVENT_WAIT_MS });
   assert.ok(proof.suffix.length > 0);
-  assert.equal(proof.exit, "exit");
+  assert.equal(proof.exit.event, "exit");
+  assert.equal(proof.terminal.code, proof.exit.code);
+  assert.equal(proof.terminal.signal, proof.exit.signal);
+  assert.deepEqual(proof.terminal.replies, { expected: true, stored: 0, failed: 0 });
   assert.equal(proof.chunks.at(-1), proof.offset);
   const all = [...proof.chunks, ...proof.suffix];
   assert.deepEqual(all, all.map((_, i) => i + 1));

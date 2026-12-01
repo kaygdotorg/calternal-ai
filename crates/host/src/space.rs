@@ -106,7 +106,7 @@ impl Space {
         calternal_fsio::private::file(&ledger).map_err(internal)?;
         let mut db = Connection::open(ledger).map_err(internal)?;
         db.execute_batch(SCHEMA).map_err(internal)?;
-        crate::installation::ensure_sequence(&mut db)?;
+        crate::installation::ensure_schema(&mut db)?;
         retire_seal_receipts(&mut db)?;
         let has_writer = db
             .query_row(

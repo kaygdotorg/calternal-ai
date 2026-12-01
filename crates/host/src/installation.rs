@@ -1,4 +1,7 @@
 //! Bounded plugin bundle reads, validation and durable installation.
+mod approval;
+mod update;
+
 use crate::declarations;
 use crate::internal;
 use crate::space::{Space, bounded_read};
@@ -19,9 +22,9 @@ const INSTALLATIONS: &str = "CREATE TABLE IF NOT EXISTS installations (
     sequence INTEGER PRIMARY KEY, plugin TEXT NOT NULL UNIQUE, digest BLOB NOT NULL
 );";
 
-/// Give every installation an explicit, durable sequence. One atomic schema
-/// conversion preserves the earlier insertion order when opening older data.
-pub(crate) fn ensure_sequence(db: &mut Connection) -> Result<()> {
+/// Open the installation and approval tables. Preserve the installation
+/// order when the original sequence schema needs conversion.
+pub(crate) fn ensure_schema(db: &mut Connection) -> Result<()> {
     db.execute_batch(INSTALLATIONS).map_err(internal)?;
     let sequenced = db
         .query_row(
@@ -43,7 +46,11 @@ pub(crate) fn ensure_sequence(db: &mut Connection) -> Result<()> {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
     }
-    Ok(())
+    db.execute_batch(approval::SCHEMA).map_err(internal)
+}
+
+pub(crate) fn requires_approval(manifest: &calternal_format::Manifest) -> bool {
+    !manifest.programs.is_empty() || !manifest.destinations.is_empty()
 }
 
 impl Space {
@@ -124,7 +131,7 @@ impl Space {
         Ok(())
     }
 
-    fn bundle_digest(&self, files: &BTreeMap<String, Vec<u8>>) -> [u8; 32] {
+    pub(crate) fn bundle_digest(&self, files: &BTreeMap<String, Vec<u8>>) -> [u8; 32] {
         let mut digest = blake3::Hasher::new_keyed(&self.key);
         for (path, content) in files {
             digest.update(&(path.len() as u64).to_le_bytes());
@@ -135,11 +142,47 @@ impl Space {
         *digest.finalize().as_bytes()
     }
 
+    #[cfg(test)]
     pub(crate) fn install(
         &mut self,
         files: BTreeMap<String, Vec<u8>>,
         official: bool,
         registration: Option<Registrations>,
+    ) -> Result<()> {
+        let declaration = self.candidate(&files, official, None)?;
+        if requires_approval(&declaration.manifest) {
+            return Err(Error::forbidden(
+                "The space Owner must review and approve this plugin.",
+            ));
+        }
+        let digest = self.bundle_digest(&files);
+        self.install_candidate(files, declaration, digest, registration, None)
+    }
+
+    pub(crate) fn candidate(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+        official: bool,
+        id: Option<&str>,
+    ) -> Result<declarations::Plugin> {
+        let installed = self
+            .plugins
+            .iter()
+            .filter(|(name, _)| Some(name.as_str()) != id)
+            .map(|(_, plugin)| plugin.clone())
+            .collect::<Vec<_>>();
+        let declaration = declarations::parse_plugin(files, official, id, &installed)?;
+        check_save_context(&declaration)?;
+        Ok(declaration)
+    }
+
+    pub(crate) fn install_candidate(
+        &mut self,
+        files: BTreeMap<String, Vec<u8>>,
+        declaration: declarations::Plugin,
+        digest: [u8; 32],
+        registration: Option<Registrations>,
+        image: Option<&str>,
     ) -> Result<()> {
         if self.plugins.len() >= SPACE_INSTALLATIONS {
             return Err(Error::new(
@@ -147,9 +190,6 @@ impl Space {
                 "The space has reached its installed plugin limit.",
             ));
         }
-        let installed = self.plugins.values().cloned().collect::<Vec<_>>();
-        let declaration = declarations::parse_plugin(&files, official, None, &installed)?;
-        check_save_context(&declaration)?;
         if self.plugins.contains_key(&declaration.manifest.id) {
             return Err(Error::conflict(
                 "A plugin with that ID is already installed.",
@@ -175,7 +215,6 @@ impl Space {
             })
             .transpose()?;
         self.recovery_needed = true;
-        let digest = self.bundle_digest(&files);
         let placements = files
             .iter()
             .map(|(path, data)| self.stage(format!("{base}/{path}"), None, Some(data)))
@@ -186,6 +225,9 @@ impl Space {
             params![declaration.manifest.id, &digest[..]],
         )
         .map_err(internal)?;
+        if requires_approval(&declaration.manifest) {
+            approval::store(&tx, &declaration.manifest, image)?;
+        }
         if let Some(code) = &code {
             tx.execute(
                 "INSERT INTO worker_registrations VALUES(?1,?2)",
@@ -203,7 +245,9 @@ impl Space {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         self.finish(&placements)?;
+        self.recovery_needed = true;
         self.set_program_permissions(&declaration, files.keys())?;
+        self.recovery_needed = false;
         if let Some(code) = code {
             self.code.insert(declaration.manifest.id.clone(), code);
         }

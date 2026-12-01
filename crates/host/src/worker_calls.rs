@@ -44,6 +44,7 @@ pub(crate) struct Chain {
     pub(crate) request: Option<String>,
     pub(crate) session_item: Option<Uuid>,
     pub(crate) run: Option<crate::runs::RunScopeGrant>,
+    pub(crate) reply_written: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) session: Option<crate::Session>,
     selection: Option<SlotGrant>,
 }
@@ -297,6 +298,14 @@ impl Host {
                 grant.check(&actor, space, &call)?;
             }
             match call.call.as_str() {
+                "s.plugins.list" | "s.plugins.inspect" | "s.plugins.apply" => {
+                    tokio::task::spawn_blocking(move || {
+                        self.plugin_call(&actor, space, call, chain.session.as_ref())
+                    })
+                    .await
+                    .map_err(internal)?
+                }
+
                 "s.run.send" | "s.run.stop" if call.slot_selection.is_none() => {
                     if call.call == "s.run.send" {
                         self.run_send(

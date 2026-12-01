@@ -79,9 +79,11 @@ first account exists. A code lasts 24 hours. If it expires before enrollment,
 restart the user service. Once enrolled, use **Sign in with a passkey**.
 The code file is removed on the next service start after enrollment.
 
-The first completed sign-in installs Chat, its Claude Code harness, Reading List and Tasks
-in the owner's personal space. Create a chat, choose **Claude Code** under
-**Ask an agent**, and send a message. The default provider echoes the message.
+The first completed sign-in installs Chat, Reading List and Tasks in the
+Owner's personal space. The harness is available for review through the
+[Owner approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations).
+After the Owner approves the harness, create a chat, choose **Claude Code**
+under **Ask an agent**, and send a message. The default provider echoes it.
 Reload or restart the user service and sign in again to check that the chat
 and passkey survive. Restart stops in-flight runs and clears their live logs.
 
@@ -106,50 +108,82 @@ journalctl --user -u calternal-chat-preview
 
 ## Real provider configuration
 
-The local image `localhost/calternal-claude-code-real:preview` is prepared
-with the built adapter and the existing local Claude Code image as its
-base. To select it, open an operator drop-in on the VM.
+
+Run the smoke from a clean export on the dev VM. Supply the operator sign-in
+directory by path. The smoke creates a disposable personal space, approves the
+bundle and image, and sends one prompt.
 
 ```sh
-systemctl --user edit calternal-chat-preview
+~/bin/lock-shared nix develop -c bash -ec '
+  npm ci
+  npm run build:plugins
+  cargo build -p calternal-host --bin calternal-host
+  npm run build -w apps/web
+  image_tag=localhost/calternal-chat-claude-code-real:preview
+  plugins-v2/calternal-chat-claude-code/test/build-real-image.sh --cache-claude "$image_tag"
+  CALTERNAL_REAL_RUN_IMAGE="$(podman image inspect --format "{{.Id}}" "$image_tag")" \
+    CALTERNAL_RUN_SIGN_IN_DIR=/home/claude/test-login/claude \
+    node apps/web/e2e/host-real-provider.mjs
+'
 ```
 
-Set the full local image ID, the account and space UUIDs, the qualified
-program ID and the absolute single-file path in the drop-in.
+`--cache-claude` caches the same pinned install that the wrapper uses on
+demand. The wrapper uses the image executable when present and installs
+into the run home only when the executable is absent. The same proxy carries
+package downloads and Claude Code sign-in refresh for both image variants.
 
-```ini
-[Service]
-Environment="CALTERNAL_REAL_RUN_IMAGE=<full-local-image-id>"
-Environment="CALTERNAL_RUN_SIGN_IN_ACCOUNT=<account-uuid>"
-Environment="CALTERNAL_RUN_SIGN_IN_SPACE=<space-uuid>"
-Environment="CALTERNAL_RUN_SIGN_IN_PROGRAM=calternal-chat-claude-code.calternal-provider-claude-code"
-Environment="CALTERNAL_RUN_SIGN_IN_FILE=/absolute/operator-managed/path/.credentials.json"
-```
+The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
+the checked sign-in file from the read-only seed mount into a private,
+writable file under `$HOME/.claude`. The host keeps a descriptor for the
+bounded tmpfs. The smoke configures `.claude/.credentials.json` through
+`CALTERNAL_RUN_SIGN_IN_HOME_FILE`. After exit, Stop or orderly host shutdown,
+the host reads only that configured file after terminating the process family. A changed,
+bounded JSON credential is atomically saved to the operator file with private
+permissions. The home and other files disappear at container removal.
 
-Use a dedicated private credential file of at most 1 MiB containing only what
-the trusted adapter needs. The operator controls the file and its ancestor
-directories. Install the trusted program through the host's local operator
-command. The sandbox mounts the file read-only at its original basename and
-uses bounded temporary filesystems for writable run state. A mismatched
-account, space or program fails admission. Remove all five settings and
-restart to switch back to the fake. The image must already be present locally.
+The host holds the operator profile lock from seed read through write-back.
+Overlapping starts for that profile wait up to two seconds, then return busy
+if the running chat still holds the sign-in. A later run reads the latest
+stored seed. An operator renewal should happen with the runner stopped.
 
-Egress stays at the exact plugin-declared name `api.anthropic.com` on port
-443 through the host CONNECT proxy. Valid undeclared hostnames and names
-with unsafe DNS answers are logged on rejection. The proxy records only
-host names and forwarded byte counts.
+The smoke explicitly calls Stop after it confirms the saved reply. Stop kills
+the run's PID namespace so child processes cannot outlive it. Podman exec
+can report exit code 137 for that kill. The host records the Podman client's
+exit status, so the separate signal field is null when that client exits
+normally with code 137. A wrapper that exits on its own can report a clean
+exit. The host still tears down the container and any remaining processes.
 
-A disposable host test on November 27 reached `api.anthropic.com` using
-the read-only test sign-in. The CLI's local status reported signed in, but
-the provider rejected the turn with `authentication_failed`. The proxy
-recorded no refused host names. The next check is to renew the test sign-in
-outside the sandbox and retry with the same read-only mount and egress
-policy. Credential refresh inside the run can fail if it needs a write or
-an undeclared host.
+The host provides public HTTPS through its CONNECT proxy for each run.
+`sends out:` describes outbound authority for server worker code. The proxy
+checks all fresh DNS answers, rejects private, VPN, LAN, loopback, link-local
+and operator-excluded addresses, and dials a checked numeric address.
+Use `CALTERNAL_RUN_EGRESS_EXCLUDE` for additional operator CIDRs.
+The public policy permits 2 GiB per run across both transfer directions,
+8 simultaneous tunnels, 4,096 connections, a 10-second handshake,
+90 seconds of inactivity and 30 minutes per tunnel. It logs the destination
+and bytes in each direction. The proxy does not carry UDP.
 
-The disposable real-provider smoke predates account and space binding.
-The current mount boundary is exercised with a synthetic credential file
-and the fake image in the machine run suite.
+### Rootless networking and the microVM boundary
+
+On the dev VM, unprivileged `pasta:--no-map-gw` and
+`slirp4netns:allow_host_loopback=false` both completed a public HTTPS
+exchange and a public DNS exchange over UDP. Both reached a disposable
+listener on the VM's VPN interface. The slirp test also reached the LAN
+listener. Neither reached the loopback listener. Both used an empty
+effective capability set and no-new-privileges. Keep CONNECT on rootless
+Podman. Public UDP requires the next network backend.
+
+Give the microVM a guest-owned network namespace and a virtual interface.
+The host must enforce its rules on the guest interface before forwarding
+or NAT. Permit TCP and UDP to public destinations through the approved
+uplink. Refuse the host's own addresses and services, the host VPN and LAN
+routes, link-local addresses, and metadata endpoints. Apply these rules
+to the guest's outer packets. Traffic inside a tunnel that the guest built
+with its own identity stays inside that tunnel. Run the same listener
+tests and public UDP check before enabling a microVM network.
+
+Persistent workspaces are part of the microVM work. The rootless preview
+keeps the credential file across runs with an ephemeral home.
 
 ## Browser verification
 

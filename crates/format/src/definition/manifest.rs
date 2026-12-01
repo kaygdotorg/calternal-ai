@@ -70,7 +70,7 @@ pub struct Manifest {
     /// These select among existing calls and grant no additional authority.
     pub replies: BTreeMap<String, String>,
     pub(crate) reply_site: Site,
-    /// Declared outbound destinations.
+    /// Outbound destinations declared for code in the server worker.
     pub destinations: Vec<String>,
     /// Program bindings keyed by declaration ID.
     pub programs: BTreeMap<String, Program>,
@@ -136,6 +136,23 @@ impl Manifest {
                 )
             })
     }
+}
+
+/// Compare the parts of two manifests outside the program update surface.
+/// Program, destination and version changes leave installed kinds and worker
+/// registrations in place. Invalid frontmatter returns a format diagnostic.
+pub fn same_program_update_surface(before: &str, after: &str) -> Result<bool, Diagnostic> {
+    let before = definition(before)?;
+    let after = definition(after)?;
+    fn retained(source: &[lines::Line]) -> Result<Vec<(usize, String)>, Diagnostic> {
+        Ok(sections(source, 0)?
+            .into_iter()
+            .filter(|section| !matches!(section.key, "version" | "programs" | "sends out"))
+            .flat_map(|section| std::iter::once(section.line).chain(section.children))
+            .map(|line| (line.depth, line.text.clone()))
+            .collect())
+    }
+    Ok(retained(&before.header)? == retained(&after.header)?)
 }
 
 pub(super) fn parse(

@@ -33,7 +33,7 @@ mod run_mounts;
 mod run_sign_in;
 mod start;
 
-use run_sign_in::RunSignIn;
+use run_sign_in::{RunSignIn, StagedSignIn};
 
 /// Default memory ceiling when the spec gives none.
 pub const DEFAULT_MEMORY_BYTES: u64 = 1 << 30;
@@ -73,7 +73,10 @@ impl PodmanBackend {
     }
 
     /// Authorize one account, space and qualified program to mount an
-    /// operator-owned credential file. Configuration validates syntax only.
+    /// operator-owned credential file. The operator names the sole writable
+    /// credential entry as a directory and file relative to the run home. A profile
+    /// lock spans seed selection and durable write-back, since the CLI may
+    /// rotate one-time tokens at any point in a run. Configuration checks syntax.
     /// The operator must control the private file and its ancestor directories.
     pub fn with_run_sign_in(
         mut self,
@@ -81,8 +84,15 @@ impl PodmanBackend {
         space: calternal_types::SpaceId,
         program: String,
         credential_file: PathBuf,
+        home_file: &str,
     ) -> SandboxResult<Self> {
-        self.run_sign_in = Some(RunSignIn::new(account, space, program, credential_file)?);
+        self.run_sign_in = Some(RunSignIn::new(
+            account,
+            space,
+            program,
+            credential_file,
+            home_file,
+        )?);
         Ok(self)
     }
 
@@ -240,7 +250,11 @@ impl Backend for PodmanBackend {
         &'a self,
         spec: &'a SandboxSpec,
     ) -> BoxFuture<'a, SandboxResult<Arc<dyn Sandbox>>> {
-        self.start_container(spec, None, None, None, None)
+        Box::pin(async move {
+            let sandbox: Arc<dyn Sandbox> =
+                self.start_container(spec, None, None, None, None).await?;
+            Ok(sandbox)
+        })
     }
 
     fn start_harness<'a>(
@@ -248,7 +262,12 @@ impl Backend for PodmanBackend {
         spec: &'a SandboxSpec,
         harness: &'a crate::protocol::HarnessSandbox,
     ) -> BoxFuture<'a, SandboxResult<Arc<dyn Sandbox>>> {
-        self.start_container(spec, Some(harness), None, None, None)
+        Box::pin(async move {
+            let sandbox: Arc<dyn Sandbox> = self
+                .start_container(spec, Some(harness), None, None, None)
+                .await?;
+            Ok(sandbox)
+        })
     }
 }
 
@@ -257,14 +276,14 @@ impl PodmanBackend {
     /// Start a network-isolated harness with its installed plugin mounted
     /// read-only at /opt/calternal-plugin and its run proxy mounted read-only at
     /// /run/calternal-egress. Cost includes normal Podman container creation.
-    pub fn start_harness_run<'a>(
+    pub(crate) fn start_harness_run<'a>(
         &'a self,
         spec: &'a SandboxSpec,
         harness: &'a crate::protocol::HarnessSandbox,
         plugin_root: &'a Path,
         egress_directory: &'a Path,
         program: &'a str,
-    ) -> BoxFuture<'a, SandboxResult<Arc<dyn Sandbox>>> {
+    ) -> BoxFuture<'a, SandboxResult<Arc<PodmanSandbox>>> {
         Box::pin(async move {
             if !cfg!(target_os = "linux") || self.guest || self.kvm_fallback {
                 return Err(SandboxError(
@@ -274,7 +293,7 @@ impl PodmanBackend {
             let credential = match &self.run_sign_in {
                 Some(sign_in) => Some(
                     sign_in
-                        .credential(
+                        .stage(
                             spec,
                             program,
                             egress_directory.parent().expect("private run root"),
@@ -288,7 +307,7 @@ impl PodmanBackend {
                 Some(harness),
                 Some(plugin_root),
                 Some(egress_directory),
-                credential.as_deref(),
+                credential,
             )
             .await
         })
@@ -299,6 +318,8 @@ impl PodmanBackend {
 pub struct PodmanSandbox {
     #[cfg(target_os = "linux")]
     family: Option<family::Family>,
+    #[cfg(target_os = "linux")]
+    sign_in: Option<tokio::sync::Mutex<Option<(StagedSignIn, calternal_fsio::beneath::Folder)>>>,
     podman: PathBuf,
     container: String,
     dir: PathBuf,
@@ -306,6 +327,25 @@ pub struct PodmanSandbox {
     clients: Mutex<HashSet<i32>>,
     worker: bool,
     broker: Option<Broker>,
+}
+
+impl PodmanSandbox {
+    /// Import the sole credential entry after the process family has exited.
+    /// The lease is held by the blocking task until the commit has completed.
+    pub(crate) async fn finish_sign_in(&self) -> SandboxResult<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(sign_in) = &self.sign_in {
+            let mut state = sign_in.lock().await;
+            if let Some((lease, home)) = state.take() {
+                tokio::task::spawn_blocking(move || lease.persist(home))
+                    .await
+                    .map_err(|_| {
+                        SandboxError("Could not save the refreshed provider sign-in".into())
+                    })??;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Sandbox for PodmanSandbox {
@@ -375,7 +415,21 @@ impl Sandbox for PodmanSandbox {
 
     fn stop(&self) -> BoxFuture<'_, SandboxResult<()>> {
         Box::pin(async move {
+            #[cfg(target_os = "linux")]
+            let pending_sign_in = match &self.sign_in {
+                Some(sign_in) => sign_in.lock().await.is_some(),
+                None => false,
+            };
+            #[cfg(target_os = "linux")]
+            let signed_in = if pending_sign_in {
+                self.terminate().await?;
+                self.finish_sign_in().await
+            } else {
+                Ok(())
+            };
             self.release().await?;
+            #[cfg(target_os = "linux")]
+            signed_in?;
             match tokio::fs::remove_dir_all(&self.dir).await {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -434,6 +488,8 @@ mod argv_tests {
         let sandbox = PodmanSandbox {
             #[cfg(target_os = "linux")]
             family: None,
+            #[cfg(target_os = "linux")]
+            sign_in: None,
             podman: engine,
             container: "fixture".into(),
             dir: dir.path().join("work"),
