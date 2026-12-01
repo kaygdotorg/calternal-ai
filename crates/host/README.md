@@ -106,6 +106,8 @@ Bubblewrap and Node come from the pinned dev shell. Set
 
 Supply trusted local bundle directories, named by plugin ID, after the
 address in the serve command. The Owner's session can use these host calls.
+The web client's approval screen uses them for a harness: a chat offers the
+review under **Ask an agent** (`apps/web/src/host/HostApproval.svelte`).
 
 - `s.plugins.list` with `{}` returns the operator's candidate IDs and whether
   each is installed.

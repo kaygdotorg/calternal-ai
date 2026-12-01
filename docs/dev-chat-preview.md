@@ -10,37 +10,20 @@
    on the setup screen, create a passkey, and save your recovery codes.
 3. Wait up to a minute for the preview to restart and activate the scoped
    sign-in. Reload the page. If prompted, sign in with your passkey.
-4. Open the browser's developer tools and select **Console**. Copy the whole
-   block below into the console and press Enter to display the requested
-   authority.
+4. Create a chat. Under **Ask an agent**, choose **Review Claude Code**
+   (marked **Needs your approval**).
+5. Read the approval screen. It shows the program, the runner image ID and
+   what the program and the plugin's server code can reach. Check that it
+   asks for one Claude Code program and that the server code sends data
+   nowhere. Choose **Approve** to allow exactly that, or **Decline** to
+   change nothing. If the review has expired, the screen reads it again and
+   asks again.
+6. Choose **Claude Code** under **Ask an agent** and send a message.
 
-   ```js
-   const { session } = await (await fetch("/v1/auth/status")).json();
-   const plugin = "calternal-chat-claude-code";
-   const call = async (name, input) => {
-     const response = await fetch(`/v1/spaces/${session.space}/call`, {
-       method: "POST",
-       headers: { "Content-Type": "application/json" },
-       body: JSON.stringify({ call: name, input }),
-     });
-     if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
-     return (await response.json()).result;
-   };
-   const review = await call("s.plugins.inspect", { plugin });
-   review.requested;
-   ```
-
-5. Expand the displayed result. Check that it requests one Claude Code program,
-   a runner image ID and an empty list of server-worker destinations. If
-   you approve that scope, copy this block into the same console and press Enter.
-
-   ```js
-   await call("s.plugins.apply", { plugin, approval: review.approval });
-   location.reload();
-   ```
-
-6. After the page reloads, open a chat, choose **Claude Code** under
-   **Ask an agent**, and send a message.
+The screen calls the
+[Owner approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations)
+and is offered only to a person the host lets review. When the runner image
+or the program files change, **Ask an agent** offers the review again.
 
 ### Deployment and updates
 

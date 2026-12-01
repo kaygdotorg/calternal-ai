@@ -24,7 +24,7 @@ there is one drawing of each.
 | `MessageText` | Markdown subset with the writer's line ends; names to pick out | follow a link | a caret blinks at the end of a text still being written; pictures are links and are never fetched |
 | `CodeBlock` | code, language | scroll sideways | fades on the side where there is more |
 | `ToolCalls` | steps: name, summary, running, done, failed or stopped, output size | fold and unfold | open while a step runs, folds when the last ends, over `--dur-base`; a step rises in |
-| `Composer` | text, label, agents, the chosen one, quote, error, busy, running | write; ask an agent; take off the agent or the quote; Send; Stop | the strips open and close over `--dur-base`; Send turns into Stop in the same circle over `--dur-fast` |
+| `Composer` | text, label, agents (and those waiting for approval), the chosen one, quote, error, busy, running | write; ask an agent; open a review; take off the agent or the quote; Send; Stop | the strips open and close over `--dur-base`; Send turns into Stop in the same circle over `--dur-fast` |
 | `Mark`, `Av` | a provider or icon; a name | none | none |
 
 `Reveal` is the composer's folding strip, not an element a plugin can ask for.
@@ -44,6 +44,14 @@ Reduced motion makes every transition instant.
 - The live reply and its tool steps are read from the run log
   ([provider events](provider-protocol.md)).
 
+## The approval screen
+
+Approving a program is the host's own screen, not an element: no plugin draws
+or restyles it. "Ask an agent" offers **Review** for an agent that waits for
+the space's Owner (never approved, a changed runner image, or changed program
+files). The screen shows the program, the image and what it can reach, with
+Approve and Decline.
+
 ## Limits of this slice
 
 - Tool steps are not in the stored reply. The page keeps them for the runs it
@@ -52,3 +60,7 @@ Reduced motion makes every transition instant.
   and the jump to one, attachments and Attach, and the right panel.
 - A chat row shows the title's initials and no muted state: the declarations do
   not say which mark a chat has or which state means muted.
+- The approval screen cannot list what the plugin may read or write in the
+  space: `s.plugins.inspect` does not return it. The plugin's description is
+  shown instead.
+- Decline is not recorded by the host; the review stays offered.
