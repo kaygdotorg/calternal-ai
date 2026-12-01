@@ -14,7 +14,7 @@ title: "plugin-sdk: operation-api/type-aliases/Query"
 
 # Type Alias: Query
 
-> **Query** = \{ `cursor?`: `string`; `from`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; `sort?`: readonly `string`[]; `where?`: `string`; \} \| \{ `collection`: `string`; `cursor?`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; \}
+> **Query** = \{ `clock?`: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/); `cursor?`: `string`; `from`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; `sort?`: readonly `string`[]; `where?`: `string`; \} \| \{ `clock?`: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/); `collection`: `string`; `cursor?`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; \}
 
 A kind query or a stored collection query accepted by the standalone host.
 
@@ -22,7 +22,13 @@ A kind query or a stored collection query accepted by the standalone host.
 
 ### Type Literal
 
-\{ `cursor?`: `string`; `from`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; `sort?`: readonly `string`[]; `where?`: `string`; \}
+\{ `clock?`: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/); `cursor?`: `string`; `from`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; `sort?`: readonly `string`[]; `where?`: `string`; \}
+
+#### clock?
+
+> `optional` **clock?**: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/)
+
+Civil clock supplied by the caller.
 
 #### cursor?
 
@@ -70,7 +76,13 @@ Formula predicate evaluated by the host.
 
 ### Type Literal
 
-\{ `collection`: `string`; `cursor?`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; \}
+\{ `clock?`: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/); `collection`: `string`; `cursor?`: `string`; `limit?`: `number`; `records?`: `boolean`; `search?`: `string`; \}
+
+#### clock?
+
+> `optional` **clock?**: [`ClientClock`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/)
+
+Civil clock supplied by the caller.
 
 #### collection
 

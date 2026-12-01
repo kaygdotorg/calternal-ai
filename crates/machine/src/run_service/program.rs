@@ -1,4 +1,3 @@
-use crate::egress::EgressPolicy;
 use std::path::{Component, Path, PathBuf};
 
 use super::RunError;
@@ -23,20 +22,16 @@ pub struct ProgramBinding {
     pub(super) relative_path: PathBuf,
     /// Whether the manifest binding names an image.
     pub(super) image: bool,
-    /// Outbound scope declared by the installed plugin.
-    pub(super) policy: EgressPolicy,
 }
 
 impl ProgramBinding {
-    /// Bind a program ID to a plugin-relative executable or image path and the
-    /// outbound scope taken from the Owner-approved manifest.
+    /// Bind an approved program ID to a plugin-relative executable or image path.
     pub fn new(
         plugin_id: impl Into<String>,
         program_id: impl Into<String>,
         plugin_root: impl Into<PathBuf>,
         relative_path: impl Into<PathBuf>,
         image: bool,
-        outbound_hosts: impl IntoIterator<Item = impl AsRef<str>>,
     ) -> Result<Self, RunError> {
         let plugin_id = plugin_id.into();
         let program_id = program_id.into();
@@ -44,14 +39,12 @@ impl ProgramBinding {
         if !manifest_id(&plugin_id) || !manifest_id(&program_id) || !plugin_path(&relative_path) {
             return Err(RunError::InvalidProgram);
         }
-        let policy = EgressPolicy::new(outbound_hosts)?;
         Ok(Self {
             plugin_id,
             program_id,
             plugin_root: plugin_root.into(),
             relative_path,
             image,
-            policy,
         })
     }
 

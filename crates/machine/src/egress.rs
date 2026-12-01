@@ -1,7 +1,7 @@
 //! Host-side CONNECT egress for harness containers.
 //!
 //! The container has no network interface. Its loopback bridge forwards CONNECT
-//! bytes over a mounted Unix socket; this module checks the installed scope,
+//! bytes over a mounted Unix socket; this module checks the destination,
 //! resolves it on the host for every connection, refuses unsafe answers, and
 //! dials the already-checked address without resolving again.
 mod policy;
@@ -9,7 +9,6 @@ mod tunnel;
 use crate::sandbox::BoxFuture;
 pub(crate) use policy::exclusions;
 use std::{
-    collections::HashSet,
     io,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -30,7 +29,7 @@ use tunnel::Limits;
 const MAX_CONNECT_HEADERS: usize = 16 * 1024;
 const MAX_SYSTEM_DNS_JOBS_PER_RUN: usize = 4;
 
-/// Resolves a declared hostname on the host for each CONNECT request.
+/// Resolves a destination hostname on the host for each CONNECT request.
 pub trait EgressResolver: Send + Sync + 'static {
     /// Resolve an absolute DNS name, including its trailing root label.
     /// Return all current addresses for the name. The proxy rejects
@@ -90,40 +89,13 @@ impl EgressDialer for TcpDialer {
     }
 }
 
-/// Outbound scope taken from the Owner-approved plugin declaration.
-#[derive(Clone, Debug)]
+/// Public CONNECT egress, with additional operator-defined address exclusions.
+#[derive(Clone, Debug, Default)]
 pub struct EgressPolicy {
-    hosts: HashSet<String>,
-    public_web: bool,
     exclusions: Arc<[ipnet::IpNet]>,
 }
 
 impl EgressPolicy {
-    /// Build an exact DNS-name allowlist or accept the explicit "the public web"
-    /// scope. Both policies reject IP literals, wildcards, local names, malformed
-    /// labels and names with a trailing dot. Both check every DNS answer.
-    pub fn new<I, S>(hosts: I) -> Result<Self, EgressError>
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        let mut allowed = HashSet::new();
-        let mut public_web = false;
-        for host in hosts {
-            match host.as_ref() {
-                "the public web" => public_web = true,
-                host => {
-                    allowed.insert(normalize_hostname(host)?);
-                }
-            }
-        }
-        Ok(Self {
-            hosts: allowed,
-            public_web,
-            exclusions: Arc::default(),
-        })
-    }
-
     pub(crate) fn excluding(mut self, exclusions: Arc<[ipnet::IpNet]>) -> Self {
         self.exclusions = exclusions;
         self
@@ -136,18 +108,11 @@ impl EgressPolicy {
                 .iter()
                 .any(|prefix| prefix.contains(&address))
     }
-
-    fn allows(&self, host: &str) -> bool {
-        self.public_web || self.hosts.contains(host)
-    }
 }
 
 /// A host-side proxy start or policy failure.
 #[derive(Debug, thiserror::Error)]
 pub enum EgressError {
-    /// A declared host is not a canonical public DNS name.
-    #[error("invalid outbound hostname")]
-    InvalidHost,
     /// Invalid or oversized operator exclusion list.
     #[error("invalid egress exclusion CIDRs")]
     InvalidExclusions,
@@ -184,12 +149,7 @@ impl ConnectProxy {
         resolver: Arc<dyn EgressResolver>,
         dialer: Arc<dyn EgressDialer>,
     ) -> Result<Self, EgressError> {
-        let limits = if policy.public_web {
-            Limits::public_web()
-        } else {
-            Limits::default()
-        };
-        Self::start_limited(socket, policy, resolver, dialer, limits).await
+        Self::start_limited(socket, policy, resolver, dialer, Limits::default()).await
     }
 
     async fn start_limited(
@@ -340,11 +300,6 @@ async fn handshake(
         refuse(client, "400 Bad Request").await;
         return None;
     };
-    if !policy.allows(&host) {
-        eprintln!("harness egress refused undeclared host {host}");
-        refuse(client, "403 Forbidden").await;
-        return None;
-    }
     let absolute_name = format!("{host}.");
     let addresses = match resolver.resolve(&absolute_name).await {
         Ok(addresses) if !addresses.is_empty() => addresses,
@@ -402,7 +357,7 @@ fn parse_connect(headers: &[u8]) -> Option<String> {
     if host.contains(':') || port != "443" {
         return None;
     }
-    let host = normalize_hostname(host).ok()?;
+    let host = calternal_format::outbound_dns_name(host)?;
     let mut found_host = false;
     for line in lines {
         let (name, value) = line.split_once(':')?;
@@ -424,7 +379,7 @@ fn parse_connect(headers: &[u8]) -> Option<String> {
             let (header_host, header_port) = value.trim().rsplit_once(':')?;
             if header_port != "443"
                 || header_host.contains(':')
-                || normalize_hostname(header_host).ok()? != host
+                || calternal_format::outbound_dns_name(header_host)? != host
             {
                 return None;
             }
@@ -437,18 +392,13 @@ fn header_token(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
-fn normalize_hostname(host: &str) -> Result<String, EgressError> {
-    calternal_format::outbound_dns_name(host).ok_or(EgressError::InvalidHost)
-}
-
 #[cfg(test)]
 mod policy_tests {
     use super::*;
 
     #[test]
     fn addresses_require_global_unicast_and_operator_exclusions_are_additive() {
-        let policy = EgressPolicy::new(["example.com"])
-            .unwrap()
+        let policy = EgressPolicy::default()
             .excluding(exclusions("93.184.216.0/24, 2606:4700::/32").unwrap());
         for address in [
             "127.0.0.1",

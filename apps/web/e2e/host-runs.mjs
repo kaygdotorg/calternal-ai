@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { HOST_EVENT_WAIT_MS, waitForHost } from "./host-test-waits.mjs";
 import { approveHarness, runKey, runText, slot, verifyRunLog } from "./host-run-log.mjs";
 
 import { enterSetupCode, previewReady, previewUnit, service, startPreview } from "./host-preview-service.mjs";
@@ -27,19 +28,6 @@ async function port() {
 async function run(file, args, env = process.env) {
   const child = spawn(file, args, { cwd: root, env, stdio: "inherit" });
   assert.equal((await once(child, "exit"))[0], 0, `${args[0]} failed`);
-}
-
-async function ready(api, host) {
-  for (let attempt = 0; attempt < 80; attempt++) {
-    assert.equal(host.exitCode, null, "host exited during startup");
-    try {
-      if ((await fetch(`${api}/v1/auth/status`)).ok) return;
-    } catch {
-      // The listener opens after the Podman restart sweep.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("host did not listen");
 }
 
 const smokeTitle = "Deployed echo smoke";
@@ -80,7 +68,7 @@ async function verifyPreviewSignIn(page) {
 }
 
 async function verifyRecordWriters(page, item) {
-  const proof = await page.evaluate(async ({ item, slot }) => {
+  const proof = await page.evaluate(async ({ item, slot, waitMs }) => {
     const { client, session } = window.host;
     const socket = new WebSocket(`ws://${location.host}/v1/spaces/${session.space}/live`);
     let timer;
@@ -88,8 +76,9 @@ async function verifyRecordWriters(page, item) {
       let send;
       const sent = new Promise((resolve) => { send = resolve; });
       const frames = new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("record writer frames timed out")), 20_000);
+        timer = setTimeout(() => reject(new Error("record writer frames timed out")), waitMs);
         socket.addEventListener("error", () => reject(new Error("record writer socket failed")));
+        socket.addEventListener("close", () => reject(new Error("record writer socket closed")));
         socket.addEventListener("message", ({ data }) => {
           const frame = JSON.parse(data);
           if (frame.type === "ready") {
@@ -124,7 +113,7 @@ async function verifyRecordWriters(page, item) {
       clearTimeout(timer);
       socket.close();
     }
-  }, { item, slot });
+  }, { item, slot, waitMs: HOST_EVENT_WAIT_MS });
   const person = { account: proof.account, name: "Run owner" };
   const writer = { type: "run", id: proof.run, plugin: slot.filler, starter: person };
   assert.deepEqual(proof.read.map((record) => record.writer), [{ type: "person", ...person }, writer]);
@@ -148,6 +137,7 @@ async function fixture(directory, origin, code) {
   const env = {
     ...process.env,
     CALTERNAL_RUN_IMAGE: image,
+    CALTERNAL_TEST_LONG_WORKER_WAIT: "1",
     CALTERNAL_WORKER_BWRAP: launcher,
     CALTERNAL_WORKER_NODE: process.execPath,
     CALTERNAL_WORKER_SDK: path.join(root, "packages/plugin-sdk"),
@@ -167,7 +157,7 @@ async function fixture(directory, origin, code) {
       startPreview(directory, origin);
       await previewReady(origin);
     } else {
-      await ready(api, host);
+      await waitForHost(api, host);
       server = await createServer({
         configFile: false,
         root: web,
@@ -249,7 +239,7 @@ async function fixture(directory, origin, code) {
     } else {
       await stop();
       host = start();
-      await ready(api, host);
+      await waitForHost(api, host);
     }
     const replay = await page.evaluate(async ({ item, runKey, runText, slot }) => {
       const response = await fetch(`/v1/spaces/${window.host.session.space}/call`, {

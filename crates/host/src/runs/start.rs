@@ -1,20 +1,10 @@
-//! Admit the exact approved program and publish its launch receipt.
+//! Reserve and launch an approved harness against a checked run target.
 
 use super::*;
-use crate::space::Receipt;
 use calternal_machine::run_service::{ProgramBinding, StartRun};
 
-const MAX_RUNS_PER_SPACE: usize = 32;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StartInput {
-    program: String,
-    scope: String,
-    targets: Vec<Uuid>,
-}
-
 impl Host {
+    /// Reserve a gesture before launch and bind the sandbox to the approved image.
     pub(crate) async fn run_start(
         self: Arc<Self>,
         actor: Actor,
@@ -122,7 +112,6 @@ impl Host {
                     bundle_root.join(".calternal/plugins").join(&plugin),
                     path,
                     declaration.image,
-                    manifest.destinations.iter().map(String::as_str),
                 )
                 .map_err(run_error)?;
                 let reply = manifest.replies.get(&kind).cloned();
@@ -149,20 +138,7 @@ impl Host {
             return Ok(result);
         };
         let service = service?;
-        // The launched run uses the account and fixed session target only.
-        // A revoked browser cannot publish a run that was still starting.
-        drop(self.admit_session(installation.as_ref()).await?);
-        let handle = service
-            .start(StartRun {
-                program,
-                space,
-                scope: RunScope::Session,
-                targets: vec![item],
-                actor: actor.clone(),
-            })
-            .await
-            .map_err(run_error)?;
-        let id = handle.id;
+        let id = Uuid::now_v7();
         let run = Arc::new(Run {
             grant: RunScopeGrant { id, space, item },
             actor: actor.clone(),
@@ -173,21 +149,56 @@ impl Host {
             stopped: AtomicBool::new(false),
             sends: AsyncMutex::default(),
         });
-        let publish = Arc::clone(&run);
+        let replies = log::Replies {
+            expected: reply.is_some(),
+            ..Default::default()
+        };
         let result = json!({"id":id,"status":"running"});
         let stored = result.clone();
+        let pending = run.clone();
+        let host = self.clone();
+        let session = installation.clone();
+        // Bind the gesture and its run ID before launching any program.
+        self.run_storage(actor.clone(), space, move |storage| {
+            let _admission = host.admit_session_blocking(session.as_ref())?;
+            check_start_target(storage, &pending)?;
+            recovery::save_start(storage, &pending, &receipt, &stored)
+        })
+        .await?;
+        let handle = service
+            .start_reserved(
+                id,
+                StartRun {
+                    program,
+                    space,
+                    scope: RunScope::Session,
+                    targets: vec![item],
+                    actor: actor.clone(),
+                },
+            )
+            .await;
+        let handle = match handle {
+            Ok(handle) => handle,
+            Err(error) => {
+                recovery::finish(
+                    &self,
+                    &run,
+                    calternal_machine::protocol::ExitInfo {
+                        error: Some("The run could not start.".into()),
+                        ..Default::default()
+                    },
+                    replies,
+                )
+                .await?;
+                return Err(run_error(error));
+            }
+        };
+        let publish = run.clone();
         let host = self.clone();
         if let Err(error) = self
             .run_storage(actor.clone(), space, move |storage| {
                 let _admission = host.admit_session_blocking(installation.as_ref())?;
-                let kind = &storage.row(item)?.head.kind;
-                if *kind != publish.target_kind {
-                    return Err(Error::conflict(
-                        "The run target changed kind during launch.",
-                    ));
-                }
-                storage.permits(&publish.actor, kind, false)?;
-                save_start(storage, &receipt, &stored)?;
+                check_start_target(storage, &publish)?;
                 storage.runs.entries.push_back(publish);
                 Ok(())
             })
@@ -198,6 +209,16 @@ impl Host {
             {
                 eprintln!("calternal-host: provisional run {id} termination: {error}");
             }
+            recovery::finish(
+                &self,
+                &run,
+                calternal_machine::protocol::ExitInfo {
+                    error: Some("The run lost access before it could start.".into()),
+                    ..Default::default()
+                },
+                replies,
+            )
+            .await?;
             return Err(error);
         }
         let exit = handle.wait_exit();
@@ -217,10 +238,4 @@ impl Host {
         tokio::spawn(output::monitor(Arc::downgrade(&self), run, handle, reply));
         Ok(result)
     }
-}
-
-fn save_start(storage: &mut crate::space::Space, receipt: &Receipt, result: &Value) -> Result<()> {
-    let tx = storage.db.transaction().map_err(internal)?;
-    receipt.store(&tx, result, calternal_types::now_ms())?;
-    tx.commit().map_err(internal)
 }

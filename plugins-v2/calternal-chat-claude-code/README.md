@@ -7,9 +7,9 @@ stream handling to the existing `plugins/calternal-claude-code` adapter installe
 in the container image.
 
 The container has `--network=none`. The bridge forwards only to the per-run host
-CONNECT proxy. The host proxy allows the exact `sends out:` hostnames, resolves
-them itself for every CONNECT, rejects unsafe IP ranges, and logs refused hosts plus byte counts for opened
-tunnels. The fake provider test redirects the checked numeric endpoint to a
+CONNECT proxy. The host proxy resolves public names for every CONNECT, rejects
+private, VPN, loopback, link-local and operator-excluded addresses, and logs
+refused hosts and byte counts for open tunnels. The fake provider test redirects the checked numeric endpoint to a
 local test server. There is no real Claude invocation or sign-in.
 
 Build the adapter and fake image on the dev VM, then run the fake integration
@@ -24,8 +24,8 @@ CALTERNAL_TEST_PROVIDER_IMAGE=localhost/calternal-chat-claude-code-fake:dev \
     --test egress_proxy --test run_service --test runs_harness
 ```
 
-The egress tests cover an allowed host, an undeclared host, and a private resolver
-answer. The run-service tests verify the allowed tunnel reaches its local test
+The egress tests cover a public host and refused DNS answers with private
+addresses. The run-service tests verify the allowed tunnel reaches its local test
 server, direct networking is blocked, actor-bound input, ordered output, and a
 process-family Stop within two seconds.
 

@@ -6,18 +6,16 @@
 //! the host authority callback before stopping a run.
 mod directory;
 mod monitor;
-use monitor::monitor_run;
 mod program;
 pub use program::{ProgramBinding, RunScope};
 
-#[cfg(test)]
-use crate::sandbox::OutputEvent;
 use directory::RunDirectory;
+use monitor::monitor_run;
 
 use crate::{
     egress::{
-        ConnectProxy, EgressDialer, EgressError, EgressResolver, RunControl, SystemResolver,
-        TcpDialer,
+        ConnectProxy, EgressDialer, EgressError, EgressPolicy, EgressResolver, RunControl,
+        SystemResolver, TcpDialer,
     },
     protocol::{ExitInfo, HarnessSandbox, Limits, ProviderLoginScope, SandboxSpec, Stream},
     sandbox::{
@@ -37,7 +35,7 @@ const SOCKET_IN_CONTAINER: &str = "/run/calternal-egress/proxy.sock";
 
 /// A start request already authorized by the host route.
 pub struct StartRun {
-    /// Installed plugin program binding and its outbound policy.
+    /// Installed plugin program binding.
     pub program: ProgramBinding,
     /// Personal or shared space containing the targets.
     pub space: SpaceId,
@@ -88,7 +86,7 @@ pub enum RunEventKind {
 
 /// A live run's stream and exit watch.
 pub struct RunHandle {
-    /// UUIDv7 assigned by the machine for this process family.
+    /// UUIDv7 assigned by the run service or reserved by the host.
     pub id: Uuid,
     /// Bounded ordered log stream. A stalled reader applies backpressure.
     /// If Stop interrupts it, the exit watch still carries the process result.
@@ -294,6 +292,16 @@ impl RunService {
     /// Start the declared executable for fixed session targets and one actor.
     /// Target resolution and initial host authorization happen before this call.
     pub async fn start(&self, request: StartRun) -> Result<RunHandle, RunError> {
+        self.start_reserved(Uuid::now_v7(), request).await
+    }
+
+    /// Launch using a unique run ID already reserved in the caller's durable ledger.
+    /// The caller must allocate a fresh ID for each launch and serialize admission.
+    pub async fn start_reserved(
+        &self,
+        run_id: Uuid,
+        request: StartRun,
+    ) -> Result<RunHandle, RunError> {
         if request.targets.is_empty() || request.targets.len() > MAX_TARGETS {
             return Err(RunError::InvalidScope);
         }
@@ -327,17 +335,12 @@ impl RunService {
             .map_err(|_| RunError::Task)??;
         let proxy = ConnectProxy::start(
             &directory.socket_path("proxy.sock"),
-            request
-                .program
-                .policy
-                .clone()
-                .excluding(self.inner.backend.run_egress_exclusions()),
+            EgressPolicy::default().excluding(self.inner.backend.run_egress_exclusions()),
             self.resolver_for_run(),
             Arc::clone(&self.inner.dialer),
         )
         .await?;
         let mut control = RunControl::start(&directory.socket_path("control.sock")).await?;
-        let run_id = Uuid::now_v7();
         let spec = SandboxSpec {
             code_directory: None,
             space_id: Some(request.space),

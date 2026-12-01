@@ -31,6 +31,7 @@ import { chromium } from "playwright";
 import { preview } from "vite";
 import { enterSetupCode, previewReady, previewUnit, service, startPreview } from "./host-preview-service.mjs";
 import { approveHarness, slot } from "./host-run-log.mjs";
+import { HOST_EVENT_WAIT_MS, waitForHost } from "./host-test-waits.mjs";
 import { verifyReadingListAndTasks } from "./host-apps.mjs";
 
 const WEB = fileURLToPath(new URL("../", import.meta.url));
@@ -49,19 +50,6 @@ async function run(file, args, options) {
   const child = spawn(file, args, { stdio: "inherit", ...options });
   const [code, signal] = await once(child, "exit");
   assert.equal(code, 0, `${file} exited with ${signal ?? code}`);
-}
-
-async function waitForHost(api, host) {
-  for (let attempt = 0; attempt < 80; attempt++) {
-    assert.equal(host.exitCode, null, "host exited before serving");
-    try {
-      if ((await fetch(`${api}/v1/auth/status`)).ok) return;
-    } catch {
-      // The listener starts after auth, runtime, and storage initialization.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error("timed out waiting for calternal-host");
 }
 
 function upgradeStatus(url, origin, fetchSite) {
@@ -122,6 +110,7 @@ async function fixture(directory, origin, setupCode) {
   const env = {
     ...process.env,
     ...(image ? { CALTERNAL_RUN_IMAGE: image } : {}),
+    CALTERNAL_TEST_LONG_WORKER_WAIT: "1",
     CALTERNAL_WORKER_BWRAP: process.env.CALTERNAL_WORKER_BWRAP ?? execFileSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).trim(),
     CALTERNAL_WORKER_NODE: process.env.CALTERNAL_WORKER_NODE ?? process.execPath,
     CALTERNAL_WORKER_SDK: process.env.CALTERNAL_WORKER_SDK ?? path.join(ROOT, "packages/plugin-sdk"),
@@ -267,8 +256,8 @@ async function fixture(directory, origin, setupCode) {
     await a.page.fill('textarea[aria-label="Message"]', "First message with harness");
     await a.page.click('button[aria-label="Send"]');
     await a.page.waitForSelector('[data-record-anchor]:has-text("First message with harness")');
-    await a.page.waitForSelector('[data-record-anchor]:has-text("Echo: First message with harness")', { timeout: 20_000 });
-    await a.page.waitForSelector('[data-stream-run]', { state: "detached", timeout: 10_000 });
+    await a.page.waitForSelector('[data-record-anchor]:has-text("Echo: First message with harness")', { timeout: HOST_EVENT_WAIT_MS });
+    await a.page.waitForSelector('[data-stream-run]', { state: "detached", timeout: HOST_EVENT_WAIT_MS });
     // Verify stored run record uses `record.writer.plugin` from `s.declarations` ("Claude Code")
     await a.page.waitForSelector('[data-record-anchor]:has-text("Echo: First message with harness"):has-text("Claude Code")');
 
@@ -308,7 +297,7 @@ async function fixture(directory, origin, setupCode) {
     await a.page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     await a.page.fill('textarea[aria-label="Message"]', "hold: live stream check");
     await a.page.click('button[aria-label="Send"]');
-    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: live stream check")', { timeout: 20_000 });
+    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: live stream check")', { timeout: HOST_EVENT_WAIT_MS });
     await a.page.waitForSelector('button[aria-label="Stop"]:not([disabled])');
 
     // Capture streaming state at 1280 light & dark
@@ -325,11 +314,11 @@ async function fixture(directory, origin, setupCode) {
     // Reload mid-run and verify it reopens the chat and resumes the live run log
     await a.page.reload();
     await a.page.waitForSelector('[data-open-title]:has-text("Release prep v2")');
-    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: live stream check")', { timeout: 15_000 });
+    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: live stream check")', { timeout: HOST_EVENT_WAIT_MS });
 
     // Stop the active run and verify "Stopped by you" + "Retry" beside "Dismiss"
     await a.page.click('button[aria-label="Stop"]');
-    await a.page.waitForSelector('[data-stream-run][data-run-state="stopped"]:has-text("Stopped by you")', { timeout: 10_000 });
+    await a.page.waitForSelector('[data-stream-run][data-run-state="stopped"]:has-text("Stopped by you")', { timeout: HOST_EVENT_WAIT_MS });
     await a.page.waitForSelector('[data-stream-run] button:has-text("Retry")');
     await a.page.waitForTimeout(300);
     await a.page.screenshot({ path: path.join(SHOT_DIR, "run-stopped-1280-light.png") });
@@ -456,16 +445,16 @@ async function fixture(directory, origin, setupCode) {
     await phone.page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     await phone.page.fill('textarea[aria-label="Message"]', "hold: phone stream check");
     await phone.page.click('button[aria-label="Send"]');
-    await phone.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: phone stream check")', { timeout: 20_000 });
+    await phone.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: phone stream check")', { timeout: HOST_EVENT_WAIT_MS });
     await phone.page.waitForTimeout(300);
     await phone.page.screenshot({ path: path.join(SHOT_DIR, "run-streaming-390-light.png") });
     await phone.page.goto(`${origin}/host?scheme=dark`);
-    await phone.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: phone stream check")', { timeout: 15_000 });
+    await phone.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: phone stream check")', { timeout: HOST_EVENT_WAIT_MS });
     await phone.page.waitForTimeout(300);
     await phone.page.screenshot({ path: path.join(SHOT_DIR, "run-streaming-390-dark.png") });
 
     await phone.page.click('button[aria-label="Stop"]');
-    await phone.page.waitForSelector('[data-stream-run][data-run-state="stopped"]:has-text("Stopped by you")', { timeout: 10_000 });
+    await phone.page.waitForSelector('[data-stream-run][data-run-state="stopped"]:has-text("Stopped by you")', { timeout: HOST_EVENT_WAIT_MS });
     await phone.page.waitForTimeout(300);
     await phone.page.screenshot({ path: path.join(SHOT_DIR, "run-stopped-390-dark.png") });
     await phone.page.evaluate(() => document.documentElement.setAttribute("data-scheme", "light"));
@@ -505,11 +494,11 @@ async function fixture(directory, origin, setupCode) {
     await a.page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
     await a.page.fill('textarea[aria-label="Message"]', "hold: restart check");
     await a.page.click('button[aria-label="Send"]');
-    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: restart check")', { timeout: 20_000 });
+    await a.page.waitForSelector('[data-stream-run][data-run-state="streaming"]:has-text("Echo: hold: restart check")', { timeout: HOST_EVENT_WAIT_MS });
     await stopHost();
     host = startHost();
     await waitForHost(api, host);
-    await a.page.waitForSelector('[data-stream-run][data-run-state="lost"]:has-text("Run lost after restart")', { timeout: 15_000 });
+    await a.page.waitForSelector('[data-stream-run][data-run-state="lost"]:has-text("Run lost after restart")', { timeout: HOST_EVENT_WAIT_MS });
     await a.page.waitForTimeout(300);
     await a.page.screenshot({ path: path.join(SHOT_DIR, "run-lost-1280-light.png") });
     await a.page.click('[data-profile]');
@@ -519,7 +508,8 @@ async function fixture(directory, origin, setupCode) {
     console.log("PASS 5: host restart transitions active run to 'Run lost after restart'");
 
     // Capture matching mockup pairs from http://10.69.69.237:4313/ (Chat app, one chat open)
-    const mockupUrl = process.env.MOCKUP_URL || "http://10.69.69.237:4313";
+    const mockupUrl = process.env.MOCKUP_URL ?? "http://10.69.69.237:4313";
+    if (mockupUrl === "") return;
     for (const [label, vp, qs] of [
       ["1280-light", { width: 1280, height: 800 }, "/?app=chat&scheme=light"],
       ["1280-dark", { width: 1280, height: 800 }, "/?app=chat&scheme=dark"],
@@ -529,7 +519,7 @@ async function fixture(directory, origin, setupCode) {
       const mctx = await browser.newContext({ viewport: vp });
       const mp = await mctx.newPage();
       try {
-        await mp.goto(`${mockupUrl}${qs}`, { waitUntil: "networkidle", timeout: 15_000 });
+        await mp.goto(`${mockupUrl}${qs}`, { waitUntil: "networkidle", timeout: HOST_EVENT_WAIT_MS });
         await mp.waitForTimeout(400);
         await mp.screenshot({ path: path.join(SHOT_DIR, `pair-${label}-mockup.png`) });
       } finally {

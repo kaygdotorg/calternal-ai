@@ -72,7 +72,6 @@ async fn installed_wrapper_echoes_with_machine_managed_egress_and_control() {
                     .join("../../plugins-v2/calternal-chat-claude-code"),
                 "programs/calternal-provider-claude-code",
                 false,
-                ["api.anthropic.com"],
             )
             .unwrap(),
             space: SpaceId::new(),
@@ -150,7 +149,7 @@ async fn base_image_bootstraps_claude_without_sign_in() {
     let root = tempfile::tempdir().unwrap();
     let proxy = ConnectProxy::start(
         &root.path().join("proxy.sock"),
-        EgressPolicy::new(["the public web"]).unwrap(),
+        EgressPolicy::default(),
         Arc::new(SystemResolver::default()),
         Arc::new(TcpDialer),
     )

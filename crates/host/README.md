@@ -111,7 +111,7 @@ address in the serve command. The Owner's session can use these host calls.
   each is installed.
 - `s.plugins.inspect` with `{"plugin":"<id>"}` returns the name, version,
   description, source, and the current and requested program bindings,
-  destinations and runner image ID. Show the bundle fingerprint change when
+  server-worker destinations and runner image ID. Show the bundle fingerprint change when
   executable bytes change under the same binding. `current` is null for a new install.
   Show the requested authority and wait for the Owner to approve it.
 - `s.plugins.apply` with `{"plugin":"<id>","approval":"<value from inspect>"}`
@@ -127,7 +127,9 @@ publication as the new digest. The program update path accepts changes to
 programs, destinations, version, and description. Kind definitions and
 worker code updates need the general plugin upgrade path. Apply a program
 update after active runs in the space stop. A program cannot start until
-the Owner has approved it with the configured image ID.
+the Owner has approved it with the configured image ID. Runs can reach public
+HTTPS hosts through the machine proxy. The proxy blocks the service's private
+networks and operator exclusions.
 
 ## Harness runs on Linux
 
@@ -149,7 +151,7 @@ replies that the host could not confirm. A zero stored count means the
 browser has no confirmed reply. Leave the active run state on any terminal
 frame. The summary is also present when reconnecting at its final offset.
 After a host restart, a repeated start request returns the original run ID
-with status `stopped`. The live log starts empty with the new host process.
+with status `stopped`. The host retains the terminal result after restart. Earlier stream chunks are ephemeral.
 
 ## Disposable Chat preview
 
@@ -168,3 +170,32 @@ install a bundle leaves the committed sign-in result and first enrollment's
 recovery codes available. An authenticated status check or later sign-in
 retries missing bundles. The fake image is the default. Real sign-in requires
 explicit account, space, program, image ID and credential-file settings.
+
+### Change and run recovery
+
+A write reserves its complete change-delivery batch before publication.
+The batch can contain up to 128 deliveries and use up to 8 MiB. Each space
+can hold up to 32 queued batches. A refused write leaves no queue entries.
+The host retries due work during startup and maintenance. Each delivery gets
+up to six attempts with exponential back-off. The space ledger keeps the
+latest 128 failure records with the event key, attempt count and reason.
+
+A handler can run twice after a host stops. Give each write, state setter
+and nested operation in a change handler or its nested calls a stable
+`effectKey`. Keep the same name and input when retrying the same effect.
+Pending deliveries retain their effect receipts until acknowledgment
+or terminal failure, even after the normal request retention window.
+The host checks current account, installation, plugin and run authority.
+Work whose authority has ended can reach the failure record.
+
+The run engine removes containers from its previous host instance on
+startup. The host records the stopped outcome and appends one notice to
+the target chat in the same durable append. The outcome remains available
+if the chat was removed, changed outside the host or has reached its limit.
+The ledger retains at most 4,096 run outcomes. A start expires old outcomes
+using the configured receipt retention.
+
+A browser composer send includes an `idempotency_key`. The client keeps
+that key, the operation, the input and the slot selection until it has
+a definite response. A retry after a lost response sends the same values.
+A new Send gesture creates a new key.

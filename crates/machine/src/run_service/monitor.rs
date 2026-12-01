@@ -1,19 +1,15 @@
-//! Carry exit status independently of the bounded output channel.
-
-use super::{
-    ExitInfo, RunEvent, RunEventKind, RunResources, RunServiceInner, TERMINATE_LIMIT, Uuid,
-};
+//! Stream a run's pipe output and terminate its process family on exit.
+use super::*;
 use crate::sandbox::OutputEvent;
-use std::sync::{Arc, Weak};
-use tokio::sync::{mpsc, watch};
 
+/// Relay ordered output while retaining a separate terminal status channel.
 pub(super) async fn monitor_run(
     run_id: Uuid,
     mut events: mpsc::Receiver<OutputEvent>,
     log: mpsc::Sender<RunEvent>,
     exit: watch::Sender<Option<ExitInfo>>,
     resources: Arc<RunResources>,
-    service: Weak<RunServiceInner>,
+    service: std::sync::Weak<RunServiceInner>,
     mut stopping: watch::Receiver<bool>,
 ) {
     let mut sequence = 0_u64;

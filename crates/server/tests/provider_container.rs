@@ -17,8 +17,8 @@ const ENGINE_TEST_LIMIT: Duration = Duration::from_secs(60);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn fake_provider_streams_through_podman_and_the_mounted_operation_cli() {
-    let Ok(image) = std::env::var("CALTERNAL_TEST_PROVIDER_IMAGE") else {
-        eprintln!("SKIPPED: set CALTERNAL_TEST_PROVIDER_IMAGE to the account-free fixture image");
+    let Ok(image) = std::env::var("CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE") else {
+        eprintln!("SKIPPED: set CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE to the account-free fixture image");
         return;
     };
     let data = TempDir::new("provider-container-data");

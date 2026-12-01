@@ -3,7 +3,7 @@ mod decoder;
 
 use self::decoder::{Action, Decoder};
 use super::{Run, RunScopeGrant, log::Replies};
-use crate::{Call, Host, worker_calls::Chain};
+use crate::{Call, Host, internal, worker_calls::Chain};
 use calternal_machine::{
     protocol::{ExitInfo, Stream},
     run_service::{RunEvent, RunEventKind, RunHandle},
@@ -76,6 +76,7 @@ async fn monitor_stream(
     };
     while let Some(event) = events.recv().await {
         if let RunEventKind::Exit(exit) = event.event {
+            save_exit(&host, &run, exit.clone(), replies).await;
             run.finish(event.sequence, exit, replies);
             return;
         }
@@ -135,7 +136,17 @@ async fn monitor_stream(
         run.publish(event);
     }
     drop(events);
-    run.finish(sequence + 1, exit.await, replies);
+    let outcome = exit.await;
+    save_exit(&host, &run, outcome.clone(), replies).await;
+    run.finish(sequence + 1, outcome, replies);
+}
+
+async fn save_exit(host: &Weak<Host>, run: &Run, outcome: ExitInfo, replies: Replies) {
+    if let Some(host) = host.upgrade()
+        && let Err(error) = super::recovery::finish(&host, run, outcome, replies).await
+    {
+        internal(error);
+    }
 }
 
 fn encode_callback(id: u64, result: Result<Value>) -> Option<Vec<u8>> {

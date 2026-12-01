@@ -70,7 +70,7 @@ pub struct Manifest {
     /// These select among existing calls and grant no additional authority.
     pub replies: BTreeMap<String, String>,
     pub(crate) reply_site: Site,
-    /// Declared outbound destinations.
+    /// Outbound destinations declared for code in the server worker.
     pub destinations: Vec<String>,
     /// Program bindings keyed by declaration ID.
     pub programs: BTreeMap<String, Program>,

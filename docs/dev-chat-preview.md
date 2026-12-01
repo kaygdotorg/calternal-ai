@@ -129,9 +129,8 @@ bundle and image, and sends one prompt.
 
 `--cache-claude` caches the same pinned install that the wrapper uses on
 demand. The wrapper uses the image executable when present and installs
-into the run home only when the executable is absent. The Chat harness keeps
-its API-only allowlist with the cached image. An adapter-only image needs an
-Owner-approved egress policy that allows the package download.
+into the run home only when the executable is absent. The same proxy carries
+package downloads and Claude Code sign-in refresh for both image variants.
 
 The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
 the checked sign-in file from the read-only seed mount into a private,
@@ -145,9 +144,11 @@ exit status, so the separate signal field is null when that client exits
 normally with code 137. A wrapper that exits on its own can report a clean
 exit. The host still tears down the container and any remaining processes.
 
-The host supports an Owner-approved `sends out: the public web` declaration
-through its HTTPS CONNECT proxy. Explicit host lists still select exact
-hosts. The proxy checks all fresh DNS answers and dials a numeric address.
+The host provides public HTTPS through its CONNECT proxy for each run.
+`sends out:` describes outbound authority for server worker code. The proxy
+checks all fresh DNS answers, rejects private, VPN, LAN, loopback, link-local
+and operator-excluded addresses, and dials a checked numeric address.
+Use `CALTERNAL_RUN_EGRESS_EXCLUDE` for additional operator CIDRs.
 The public policy permits 2 GiB per run across both transfer directions,
 8 simultaneous tunnels, 4,096 connections, a 10-second handshake,
 90 seconds of inactivity and 30 minutes per tunnel. It logs the destination

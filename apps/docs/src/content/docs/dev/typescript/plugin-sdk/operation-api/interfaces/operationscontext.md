@@ -25,13 +25,13 @@ Host calls and context available while handling one event.
 | <a id="space"></a> `space` | `readonly` | `Readonly`\<\{ `id`: `string`; \}\> | Space in which the plugin is installed. |
 | <a id="state"></a> `state` | `public` | `object` | Get or set declared viewer state. |
 | `state.get` | `public` | (`item`, `key`) => `Promise`\<`unknown`\> | Read the acting person's current value. |
-| `state.set` | `public` | (`item`, `key`, `value`) => `Promise`\<`unknown`\> | Store the acting person's value. |
+| `state.set` | `public` | (`item`, `key`, `value`, `options?`) => `Promise`\<`unknown`\> | Store the acting person's value. |
 
 ## Methods
 
 ### call()
 
-> **call**(`operation`, `input`): `Promise`\<`unknown`\>
+> **call**(`operation`, `input`, `options?`): `Promise`\<`unknown`\>
 
 Invoke a declared operation using its plugin.kind.operation identifier.
 
@@ -41,6 +41,7 @@ Invoke a declared operation using its plugin.kind.operation identifier.
 | ------ | ------ |
 | `operation` | `string` |
 | `input` | `unknown` |
+| `options?` | [`EffectOptions`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/effectoptions/) |
 
 #### Returns
 
@@ -117,8 +118,7 @@ Commit or preview a list as one atomic effect.
 | Parameter | Type |
 | ------ | ------ |
 | `changes` | readonly [`Change`](/docs/dev/typescript/plugin-sdk/operation-api/type-aliases/change/)[] |
-| `options?` | \{ `preview?`: `boolean`; \} |
-| `options.preview?` | `boolean` |
+| `options?` | [`EffectOptions`](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/effectoptions/) & `object` |
 
 #### Returns
 

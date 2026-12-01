@@ -10,7 +10,7 @@ if (!args.includes("-p")) process.exit(2);
 let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
 
-function egressProbe(host = "api.anthropic.com") {
+function egressProbe(host = "registry.npmjs.org") {
   return new Promise((resolve, reject) => {
     const socket = net.connect(17853, "127.0.0.1");
     let response = Buffer.alloc(0);
@@ -77,7 +77,7 @@ function directProbe() {
 let text = "Echo: " + prompt;
 if (prompt === "egress-check" || prompt === "egress-denied") {
   try {
-    text = "Egress: " + await egressProbe(prompt === "egress-check" ? undefined : "undeclared.invalid");
+    text = "Egress: " + await egressProbe(prompt === "egress-check" ? undefined : "169.254.169.254");
   } catch {
     text = "Egress: refused";
   }

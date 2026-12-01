@@ -38,10 +38,21 @@ fn program(override_var: &str, executable: &str) -> PathBuf {
 
 impl Fixture {
     async fn new() -> Self {
-        Self::with_extra_source(None).await
+        Self::with_runtime(std::convert::identity).await
+    }
+
+    async fn with_runtime(configure: impl FnOnce(WorkerRuntime) -> WorkerRuntime) -> Self {
+        Self::configured(None, configure).await
     }
 
     async fn with_extra_source(extra: Option<(String, PathBuf)>) -> Self {
+        Self::configured(extra, WorkerRuntime::with_fixture_wait).await
+    }
+
+    async fn configured(
+        extra: Option<(String, PathBuf)>,
+        configure: impl FnOnce(WorkerRuntime) -> WorkerRuntime,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let auth_dir = root.path().join("auth");
         let auth = tokio::task::spawn_blocking(move || {
@@ -69,7 +80,7 @@ impl Fixture {
         let host = Arc::new(
             Host::new(root.path().into(), auth.clone(), 7)
                 .unwrap()
-                .with_worker_runtime(runtime)
+                .with_worker_runtime(configure(runtime))
                 .with_plugin_sources(
                     std::iter::once((
                         "calternal-chat-claude-code".into(),
@@ -114,6 +125,27 @@ impl Fixture {
                 },
             )
             .await
+    }
+
+    async fn browser_credential(&self) -> (calternal_types::InstallationId, String) {
+        use calternal_auth::token::{hash, new_session_token};
+        use calternal_types::InstallationId;
+        let installation = InstallationId::new();
+        let credential = new_session_token().unwrap();
+        // A disposable auth database supplies the normal session lookup path.
+        let db_path = self._root.path().join("auth/system/auth.db");
+        let account = self.owner.to_string();
+        let digest = hash(&credential);
+        tokio::task::spawn_blocking(move || {
+        let now = calternal_types::now_ms();
+        let db = rusqlite::Connection::open(db_path).unwrap();
+        db.execute(
+            "INSERT INTO installations(id,user_id,kind,name,token_hash,created_at,last_seen_at,expires_at)
+             VALUES (?1,?2,'browser','Test browser',?3,?4,?4,?5)",
+            rusqlite::params![installation.to_string(), account, digest, now, now + 60_000],
+        ).unwrap();
+    }).await.unwrap();
+        (installation, credential)
     }
 
     async fn chat(&self) -> Value {
@@ -226,100 +258,6 @@ async fn real_chat_send_rename_and_replay() {
         .await
         .unwrap_err();
     assert_eq!(denied.code, ErrorCode::Forbidden);
-}
-
-fn observer(root: &Path) {
-    std::fs::create_dir(root.join("kinds")).unwrap();
-    std::fs::write(root.join("plugin.md"), "---\nplugin: observer\nname: Observer\nversion: 1.0.0\nformat: 1\nreads: calternal-chat.chats\ncalls: calternal-chat.chats.rename\n---\n").unwrap();
-    std::fs::write(root.join("kinds/observations.md"), "---\nkind: observations\nname: Observation\nformat: 1\nfolder: Observations\neditable: operations\nfields:\n  title: text, required\n  weight: number\nstate:\n  seen: yes/no\noperations:\n  add: title\n  relay: code\n---\nRecords observations of committed changes.\n").unwrap();
-    std::fs::write(root.join("operations.ts"), r#"
-        import { on } from "@calternal/plugin-sdk";
-        export const observe = on.change("collection:calternal-chat.chats", async (_item, s) => {
-            const page = await s.query({ from: "calternal-chat.chats" });
-            const item = await s.read(s.event.item!);
-            const receipt = await s.write([{ add: { kind: "observer.observations", fields: {
-                title: [s.me.id, s.space.id, item.records.length, page.rows.length].join("/"), weight: 0.25
-            } } }]);
-            const created = receipt.changes[0].id;
-            await s.state.set(created, "seen", true);
-            if (await s.state.get(created, "seen") !== true) throw Error("state not visible");
-        });
-        export const relay = on.call("observations.relay", async ({ chat }: { chat: string }, s) =>
-            s.call("calternal-chat.chats.rename", { item: chat, title: "Relay" }));
-    "#).unwrap();
-}
-
-#[tokio::test]
-async fn install_probe_registers_a_change_on_the_real_route() {
-    let f = Fixture::new().await;
-    f.install(checkout().join("plugins-v2/calternal-chat"))
-        .await
-        .unwrap();
-    let chat = f.chat().await;
-    let bundle = tempfile::tempdir().unwrap();
-    observer(bundle.path());
-    f.install(bundle.path().to_owned()).await.unwrap();
-    f.call(
-        f.owner.into(),
-        "calternal-chat.chats.send",
-        json!({"item":chat,"text":"Hello"}),
-        Some("observed"),
-    )
-    .await
-    .unwrap();
-    let rows = f
-        .call(
-            f.owner.into(),
-            "s.query",
-            json!({"from":"observer.observations"}),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(rows["rows"].as_array().unwrap().len(), 1);
-    let id = &rows["rows"][0]["id"];
-    assert_eq!(rows["rows"][0]["fields"]["weight"], json!(0.25));
-    assert_eq!(
-        rows["rows"][0]["fields"]["title"],
-        format!("{}/{}/1/1", f.owner, f.space)
-    );
-    let state = f
-        .call(
-            f.owner.into(),
-            "s.state",
-            json!({"op":"get","item":id,"key":"seen"}),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(state["value"], true);
-    f.call(
-        f.owner.into(),
-        "observer.observations.relay",
-        json!({"chat":chat}),
-        Some("relay"),
-    )
-    .await
-    .unwrap();
-    let item = f
-        .call(f.owner.into(), "s.read", json!({"item":chat}), None)
-        .await
-        .unwrap();
-    assert_eq!(item["fields"]["title"], "Relay");
-    let rows = f
-        .call(
-            f.owner.into(),
-            "s.query",
-            json!({"from":"observer.observations"}),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        rows["rows"].as_array().unwrap().len(),
-        1,
-        "a reaction cannot see its own call-chain changes"
-    );
 }
 
 #[tokio::test]
@@ -486,7 +424,8 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
     f.install(neighbor.path().to_owned()).await.unwrap();
     let chat = f.chat().await;
 
-    let send = |key, filler: Option<&str>, hint: Option<&str>| {
+    let (_, credential) = f.browser_credential().await;
+    let send = |key: Option<&str>, filler: Option<&str>, hint: Option<&str>| {
         let mut envelope = json!({
             "call":"calternal-chat.chats.send",
             "idempotency_key":key,
@@ -498,24 +437,32 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
         if let Some(hint) = hint {
             envelope["input"]["harness"] = json!(hint);
         }
-        f.host.clone().trusted_call(
-            f.owner.into(),
+        f.host.clone().session_call(
+            &credential,
             f.space,
             serde_json::from_value(envelope).unwrap(),
         )
     };
 
-    let receipt = send("selected", Some("selected-harness"), None)
+    assert_eq!(
+        send(None, Some("selected-harness"), None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidInput
+    );
+
+    let receipt = send(Some("selected"), Some("selected-harness"), None)
         .await
         .unwrap();
     assert_eq!(
-        send("selected", Some("selected-harness"), None)
+        send(Some("selected"), Some("selected-harness"), None)
             .await
             .unwrap(),
         receipt
     );
     assert_eq!(
-        send("selected", None, None).await.unwrap_err().code,
+        send(Some("selected"), None, None).await.unwrap_err().code,
         ErrorCode::Conflict
     );
     for (key, filler, hint) in [
@@ -531,7 +478,7 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
             Some("selected-harness.runs.start"),
         ),
     ] {
-        let error = send(key, filler, hint).await.unwrap_err();
+        let error = send(Some(key), filler, hint).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Forbidden, "{key}");
     }
 
@@ -564,11 +511,19 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
 #[path = "coded/approval.rs"]
 mod approval;
 
-#[path = "coded/runs.rs"]
-mod runs;
-
 #[path = "coded/authority.rs"]
 mod authority;
+
+#[path = "coded/observations.rs"]
+mod observations;
+#[path = "coded/reaction_restart.rs"]
+mod reaction_restart;
+#[path = "coded/runs.rs"]
+mod runs;
+use observations::observer;
+
+#[path = "coded/routing.rs"]
+mod routing;
 
 #[path = "coded/extensions.rs"]
 mod extensions;

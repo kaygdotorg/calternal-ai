@@ -1,7 +1,8 @@
 //! Two-flush single append and recovery from durable preparation.
 use super::{Input, Record, Signature, encode, link, seal};
 use crate::internal;
-use crate::space::{Head, Receipt, Space};
+use crate::reactions::{Batch, Observations};
+use crate::space::{Head, Receipt, Row, Space};
 use calternal_types::{Actor, Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,8 @@ pub(crate) fn append(
     input: Input,
     now: i64,
     receipt: Option<&crate::space::Receipt>,
+    observations: Option<Observations>,
+    stopped_run: Option<uuid::Uuid>,
 ) -> Result<Value> {
     use std::io::Read;
     use std::os::unix::fs::{FileExt, MetadataExt};
@@ -58,9 +61,16 @@ pub(crate) fn append(
     }
     let file = writable(&read, initial)?;
     let end = head.length;
-    let (next, record, bytes) = make_append(space, &head, actor, input, now, receipt)?;
+    let (next, record, bytes) =
+        make_append(space, space.row(head.id)?, actor, input, now, receipt)?;
     let output = append_result(&next, &record);
+    let deliveries = observations
+        .map(|plan| plan.append(space, &next, &record))
+        .transpose()?
+        .unwrap_or_default();
     let pending = Pending {
+        stopped_run,
+        deliveries,
         next,
         record,
         actor,
@@ -105,6 +115,10 @@ fn writable(read: &std::fs::File, initial: Signature) -> Result<std::fs::File> {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending<A, R> {
+    #[serde(default)]
+    pub(super) stopped_run: Option<uuid::Uuid>,
+    #[serde(default)]
+    pub(super) deliveries: Batch,
     pub(super) next: Head,
     pub(super) record: Record,
     pub(super) actor: A,
@@ -157,6 +171,11 @@ impl Pending<&Actor, &Receipt> {
             self.receipt,
             output,
         )?;
+        self.deliveries
+            .store(&tx, self.actor.account, self.record.at)?;
+        if let Some(run) = self.stopped_run {
+            crate::runs::recovery::record_interruption(&tx, run, "published")?;
+        }
         tx.execute("DELETE FROM pending_append WHERE id=1", [])
             .map_err(internal)?;
         tx.commit().map_err(internal)
@@ -194,7 +213,6 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
         || pending.record.hash != space.hash(&expected)
         || !seal::verify(space, &prior, &expected)?.is_some_and(|claim| {
             claim.actor == pending.actor
-                && claim.run == pending.record.run
                 && claim.actor.account.to_string() == pending.record.author
                 && claim.at == pending.record.at
                 && claim.anchor == pending.record.anchor
@@ -239,6 +257,8 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
     if tail.starts_with(&expected) {
         file.sync_data().map_err(internal)?;
         let pending = Pending {
+            stopped_run: pending.stopped_run,
+            deliveries: pending.deliveries,
             next: pending.next,
             record: pending.record,
             actor: &pending.actor,
@@ -270,20 +290,22 @@ pub(crate) fn recover_pending(space: &mut Space) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn make_append(
+/// Plan an authenticated append against the prior ledger head.
+pub(crate) fn make_append(
     space: &Space,
-    head: &Head,
+    row: &Row,
     actor: &Actor,
     input: Input,
     now: i64,
     receipt: Option<&Receipt>,
 ) -> Result<(Head, Record, Vec<u8>)> {
+    let head = &row.head;
     let kind = space.kind(&head.kind)?;
     let owner = head.kind.split_once('.').expect("qualified kind").0;
     let inputs = space
         .has_refusals(kind.compiled, owner, "append record")
         .then(|| input.refusal_inputs());
-    let (mut record, mut bytes) = encode(
+    let (mut record, mut bytes, writer) = encode(
         space,
         &kind,
         actor,
@@ -297,7 +319,7 @@ pub(super) fn make_append(
             owner,
             kind.compiled,
             "append record",
-            Some(&space.row(head.id)?.fields),
+            Some(&row.fields),
             &inputs,
             body.as_deref(),
         )?;
@@ -317,12 +339,12 @@ pub(super) fn make_append(
             .expect("record header");
         bytes[newline - 16..newline].copy_from_slice(record.anchor.as_bytes());
     }
-    seal::seal(space, head, actor, now, record.run.as_ref(), &mut bytes)?;
+    seal::seal(space, head, actor, now, writer.as_ref(), &mut bytes)?;
     record.length = bytes.len() as u64;
     record.hash = space.hash(&bytes);
     let mut next = head.clone();
     next.version += 1;
-    next.edited = now;
+    next.edited = next.edited.max(now);
     next.length += record.length;
     if next.length > crate::space::ITEM_BYTES as u64 {
         return Err(Error::new(

@@ -27,25 +27,12 @@ pub(super) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            concurrent: 4,
-            connections: 4096,
-            handshake: Duration::from_secs(5),
-            idle: Duration::from_secs(30),
-            lifetime: Duration::from_secs(180),
-            bytes: 64 * 1024 * 1024,
-        }
-    }
-}
-
-impl Limits {
-    pub(super) fn public_web() -> Self {
-        Self {
             concurrent: 8,
+            connections: 4096,
             handshake: Duration::from_secs(10),
             idle: Duration::from_secs(90),
             lifetime: Duration::from_secs(30 * 60),
             bytes: 2 * 1024 * 1024 * 1024,
-            ..Self::default()
         }
     }
 }

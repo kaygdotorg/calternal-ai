@@ -105,7 +105,6 @@ fn request() -> (StartRun, Actor) {
         root,
         "programs/calternal-provider-claude-code",
         false,
-        ["api.anthropic.com"],
     )
     .unwrap();
     (
@@ -235,7 +234,7 @@ async fn input_is_actor_bound_logs_are_ordered_and_direct_network_is_unavailable
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn declared_host_tunnels_to_the_local_test_server_from_the_fake_provider() {
+async fn public_host_tunnels_to_the_local_test_server_from_the_fake_provider() {
     let _serial = CONTAINER_TEST.lock().await;
     let root = tempfile::tempdir().unwrap();
     let Some(backend) = backend(root.path()).await else {
@@ -377,7 +376,6 @@ exec podman "$@"
                     .join("../../plugins-v2/calternal-chat-claude-code"),
                 "programs/calternal-provider-claude-code",
                 false,
-                ["api.anthropic.com"],
             )
             .unwrap()
         } else {

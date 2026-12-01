@@ -10,7 +10,7 @@ use calternal_machine::{
     run_service::{RunEvent, RunEventKind},
 };
 use calternal_types::{Error, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 const MAX_EVENTS: usize = 256;
@@ -43,6 +43,7 @@ enum Output {
     Exit {
         code: Option<i32>,
         signal: Option<i32>,
+        error: Option<String>,
     },
 }
 
@@ -52,9 +53,11 @@ struct Terminal {
     signal: Option<i32>,
     replies: Replies,
     process_error: bool,
+    #[serde(skip)]
+    error: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub(super) struct Replies {
     pub(super) expected: bool,
     pub(super) stored: u64,
@@ -71,6 +74,22 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    pub(super) fn stored_exit(
+        run: Uuid,
+        offset: Option<u64>,
+        outcome: super::recovery::Outcome,
+    ) -> Self {
+        let offset = offset.unwrap_or(0).saturating_add(1);
+        let result = Terminal::new(outcome.exit, outcome.replies);
+        Self {
+            run,
+            offset,
+            stopped: true,
+            chunks: vec![result.chunk(offset)],
+            terminal: Some(result),
+        }
+    }
+
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }
@@ -99,15 +118,8 @@ impl Log {
     }
 
     pub(super) fn finish(&self, offset: u64, exit: ExitInfo, replies: Replies) {
-        self.0.lock().expect("run log lock").terminal = Some((
-            offset,
-            Terminal {
-                code: exit.code,
-                signal: exit.signal,
-                replies,
-                process_error: exit.error.is_some(),
-            },
-        ));
+        self.0.lock().expect("run log lock").terminal =
+            Some((offset, Terminal::new(exit, replies)));
     }
 
     pub(super) fn after(&self, run: Uuid, offset: Option<u64>) -> Result<Batch> {
@@ -150,13 +162,7 @@ impl Log {
         if let Some((terminal_offset, result)) = &terminal
             && *terminal_offset > offset
         {
-            chunks.push(Chunk {
-                offset: *terminal_offset,
-                output: Output::Exit {
-                    code: result.code,
-                    signal: result.signal,
-                },
-            });
+            chunks.push(result.chunk(*terminal_offset));
         }
         Ok(Batch {
             run,
@@ -172,5 +178,28 @@ fn size(event: &RunEvent) -> usize {
     match &event.event {
         RunEventKind::Data { bytes, .. } => bytes.len(),
         RunEventKind::Exit(_) => 64,
+    }
+}
+
+impl Terminal {
+    fn new(exit: ExitInfo, replies: Replies) -> Self {
+        Self {
+            code: exit.code,
+            signal: exit.signal,
+            process_error: exit.error.is_some(),
+            replies,
+            error: exit.error,
+        }
+    }
+
+    fn chunk(&self, offset: u64) -> Chunk {
+        Chunk {
+            offset,
+            output: Output::Exit {
+                code: self.code,
+                signal: self.signal,
+                error: self.error.clone(),
+            },
+        }
     }
 }

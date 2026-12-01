@@ -1926,9 +1926,12 @@ The Chat-first build uses this scope only.
   selector names. The host validates and stores names, not handler
   code from the probe, and reuses those registrations. Prefix a
   selector with `collection:` to distinguish it from a kind.
-- **At least once, with a key.** Each write is keyed as (event key, index
-  of the write within the run), so a replayed handler that writes in the
-  same order replays exactly (review 21).
+- **Durable delivery, with named effects.** Publication stores the exact
+  change deliveries. The host rechecks authority and retries on startup
+  and during normal operation. A handler can run twice. Each write,
+  state setter and nested call uses the event key and an explicit
+  `effectKey`, so a retry can skip earlier effects in another branch.
+  The host stops retrying after six attempts and saves a bounded failure record.
 - **Coalescing:** changes are coalesced per item.
 - **Loops:** call depth travels with the event key across deliveries. A
   plugin never receives `on.after` or `on.change` for a commit its own code
@@ -2196,12 +2199,11 @@ theme: dusk
   I1).
 - **Frames** reach the network only under their own origin's rules and the
   web warning (§1.1).
-- **Run egress** is through the host proxy alone, to hostnames declared
-  in the harness's `sends out:`. The run sandbox has no direct network
-  route. The proxy resolves names, refuses private and internal addresses,
-  dials the checked address and logs only the hostname and byte counts.
-  The first run-service implementation mediates CONNECT on port 443
-  through a per-run socket.
+- **Run egress** reaches the public internet from the run's machine.
+  `sends out:` applies to code in the server worker. The Podman run sandbox
+  reaches public hosts through CONNECT on port 443 over a per-run socket.
+  The host proxy resolves every name, refuses private and operator-excluded
+  addresses, dials the checked address and logs hostname and byte counts.
 
 ## 14. What is never open
 

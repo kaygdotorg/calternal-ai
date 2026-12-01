@@ -55,7 +55,7 @@ Official interface references:
 The fake provider can also run through the actual rootless container layout, with
 the mounted Calternal executable checked inside it. On the dev VM, build plugins,
 run `test/build-image.sh localhost/calternal-provider-fixture` from this package,
-then set `CALTERNAL_TEST_PROVIDER_IMAGE=localhost/calternal-provider-fixture` for
+then set `CALTERNAL_TEST_LEGACY_PROVIDER_IMAGE=localhost/calternal-provider-fixture` for
 `cargo test -j6 -p calternal-server --test provider_container`. The fixture builder
 uses a bounded context and an empty registry auth file. It installs only the fake
 CLI and never signs in. The test removes only its fresh account's containers.

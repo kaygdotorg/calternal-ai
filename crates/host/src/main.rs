@@ -104,8 +104,16 @@ async fn open_host(root: PathBuf, config: &AuthConfig) -> CliResult<(Host, Auth)
     let host = tokio::task::spawn_blocking(move || match configured {
         [None, None, None] => Ok(host),
         [Some(sandbox), Some(node), Some(sdk)] => {
-            WorkerRuntime::new(sandbox.into(), node.into(), sdk.into())
-                .map(|runtime| host.with_worker_runtime(runtime))
+            let runtime = WorkerRuntime::new(sandbox.into(), node.into(), sdk.into())?;
+            let runtime = if cfg!(debug_assertions)
+                && std::env::var_os("CALTERNAL_TEST_LONG_WORKER_WAIT").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+            {
+                runtime.with_fixture_wait()
+            } else {
+                runtime
+            };
+            Ok(host.with_worker_runtime(runtime))
         }
         _ => Err(Error::invalid_input(
             "Configure all three worker runtime paths.",
@@ -128,8 +136,11 @@ impl RunningEngine {
 }
 
 async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<RunningEngine>)> {
-    let host = Arc::new(host);
-    host.start_maintenance();
+    let host = tokio::task::spawn_blocking(move || {
+        host.check_outbox_rollout().map_err(|error| error.message)?;
+        Ok::<_, String>(Arc::new(host))
+    })
+    .await??;
     let [real_image, account, space, program, credential] = [
         "CALTERNAL_REAL_RUN_IMAGE",
         "CALTERNAL_RUN_SIGN_IN_ACCOUNT",
@@ -164,7 +175,10 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
         }
         (None, None, None, None, None) => match std::env::var("CALTERNAL_RUN_IMAGE") {
             Ok(image) => (image, None),
-            Err(std::env::VarError::NotPresent) => return Ok((host, None)),
+            Err(std::env::VarError::NotPresent) => {
+                host.start_maintenance();
+                return Ok((host, None));
+            }
             Err(error) => return Err(error.into()),
         },
         _ => {
@@ -205,6 +219,7 @@ async fn attach_runs(host: Host, root: &Path) -> CliResult<(Arc<Host>, Option<Ru
     let backend = Arc::new(backend);
     backend.initialize().await?;
     let host = host.with_podman_runs(backend.clone(), image);
+    host.start_maintenance();
     Ok((
         host,
         Some(RunningEngine {

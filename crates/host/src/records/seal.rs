@@ -15,6 +15,7 @@ pub(super) struct Claim {
     pub(super) actor: Actor,
     pub(super) at: i64,
     pub(super) anchor: String,
+    #[cfg(test)]
     pub(super) run: Option<RunWriter>,
 }
 
@@ -78,19 +79,26 @@ pub(super) fn seal(
     Ok(())
 }
 
-// A legacy suffix carries only a UUID. The extended suffix also carries
-// the starting harness, separately from the plugin authorized to append.
-fn decode_run(suffix: &str) -> Option<(uuid::Uuid, Option<&str>)> {
-    let (id, plugin) = suffix
-        .split_once('.')
-        .map_or((suffix, None), |(id, plugin)| (id, Some(plugin)));
+// The authenticated stamp can carry a run alone or also name its starting harness.
+fn decode_run(suffix: &str) -> Option<(uuid::Uuid, Option<String>)> {
+    let (id, plugin) = match suffix.split_once('.') {
+        Some((id, plugin)) => (
+            id,
+            Some(String::from_utf8(URL_SAFE_NO_PAD.decode(plugin).ok()?).ok()?),
+        ),
+        None => (suffix, None),
+    };
     Some((uuid::Uuid::parse_str(id).ok()?, plugin))
 }
 
-pub(super) fn run_stamp(header: &str) -> Option<(uuid::Uuid, Option<&str>)> {
-    let (_, stamp) = header.strip_suffix(SUFFIX)?.rsplit_once(PREFIX)?;
-    let (_, suffix) = stamp.split_once('.')?;
-    decode_run(suffix)
+pub(super) fn run_stamp(header: &str) -> Result<Option<(uuid::Uuid, Option<String>)>> {
+    let stamp = header
+        .strip_suffix(SUFFIX)
+        .and_then(|header| header.rsplit_once(PREFIX))
+        .and_then(|(_, stamp)| stamp.split_once('.'));
+    stamp
+        .map(|(_, suffix)| decode_run(suffix).ok_or_else(|| internal("invalid record run stamp")))
+        .transpose()
 }
 
 pub(super) fn verify(space: &Space, head: &Head, tail: &[u8]) -> Result<Option<Claim>> {
@@ -147,26 +155,14 @@ pub(super) fn verify(space: &Space, head: &Head, tail: &[u8]) -> Result<Option<C
     let payload = payload.finalize();
     // Slice 1 admits only the personal-space owner. The owning plugin is
     // the only delegated path that can append to this kind.
-    let candidates = match run {
-        Some((id, _)) => [Some(Actor::run(owner, plugin, id)), None],
+    let candidates = match &run {
+        Some((id, _)) => [Some(Actor::run(owner, plugin, *id)), None],
         None => [
             Some(Actor::account(owner)),
             Some(Actor::plugin(owner, plugin)),
         ],
     };
-    let writer = match run {
-        Some((id, Some(encoded))) => {
-            let Some(plugin) = URL_SAFE_NO_PAD
-                .decode(encoded)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-            else {
-                return Ok(None);
-            };
-            Some(RunWriter { id, plugin })
-        }
-        _ => None,
-    };
+    let writer = run.and_then(|(id, plugin)| plugin.map(|plugin| RunWriter { id, plugin }));
     for actor in candidates.into_iter().flatten() {
         let expected = mac(
             space,
@@ -186,6 +182,7 @@ pub(super) fn verify(space: &Space, head: &Head, tail: &[u8]) -> Result<Option<C
                 actor,
                 at,
                 anchor,
+                #[cfg(test)]
                 run: writer,
             }));
         }

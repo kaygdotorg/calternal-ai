@@ -18,6 +18,8 @@ Author-facing coded operations for the primitives-only plugin host.
 
 ## Interfaces
 
+- [ClientClock](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/clientclock/)
+- [EffectOptions](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/effectoptions/)
 - [Item](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/item/)
 - [Operation](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/operation/)
 - [OperationEvent](/docs/dev/typescript/plugin-sdk/operation-api/interfaces/operationevent/)
