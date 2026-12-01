@@ -2,7 +2,7 @@
   // A conversation's three looks. ROW: one line (a picture, the sender, then the subject and the first words of the latest message quietly, a paperclip if anything is attached, the time); unread is bold with a dot. CARD: for a board or a strip of "pick up where
   // you left off": sender and time, the subject (two lines), the first words (two lines), what is attached. CELL: for a gallery: a large picture of the sender, the sender, the subject on one line, the time. Fixture only.
   import AppIcon from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import type { Item } from "../../data/collections";
   import { THREADS } from "./data";
   let { item, mode, selected = false, onopen }: { item: Item; mode: "row" | "card" | "cell"; selected?: boolean; onopen?: (i: Item) => void } = $props();

@@ -5,8 +5,8 @@
   // exchange are the real renderer's; here the unread line, the jump counters and the buttons are drawn and work on the fixture.
   import { onMount, tick } from "svelte";
   import { Icon, Menu, IconButton, type MenuItem } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
-  import Mark from "../../shell/Mark.svelte";
+  import { Av } from "@calternal/ui";
+  import { Mark } from "@calternal/ui";
   import type { Item } from "../../data/collections";
   let { item }: { item?: Item } = $props();
   type Prov = "claude" | "codex";

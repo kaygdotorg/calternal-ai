@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { inline, parse, parseMore, type Parsed } from "./md";
+import { inline, parse, parseMore, type Parsed } from "../src/lib/markdown";
 
 describe("markdown subset", () => {
   it("parses inline code, bold, italic and https links; not other schemes", () => {
@@ -10,6 +10,11 @@ describe("markdown subset", () => {
     const b = parse("# T\n\ntext one\nstill one\n\n- a\n- b\n\n1. x\n2. y\n\n```rust\nlet a = 1;\n```");
     expect(b.map((x) => x.t)).toEqual(["h", "p", "ul", "ol", "code"]);
     expect(b[4]).toMatchObject({ lang: "rust", v: "let a = 1;" });
+  });
+  it("keeps a paragraph's line ends only when asked", () => {
+    expect(parse("one\ntwo")).toEqual([{ t: "p", v: [{ t: "text", v: "one two" }] }]);
+    expect(parse("one\ntwo", { breaks: true })).toEqual([{ t: "p", v: [{ t: "text", v: "one\ntwo" }] }]);
+    expect(parseMore(undefined, "a\n\nb\nc", { breaks: true }).blocks).toEqual(parse("a\n\nb\nc", { breaks: true }));
   });
   it("closes an unfinished code fence at the end of a streaming message", () => {
     expect(parse("```ts\nlet a")).toEqual([{ t: "code", lang: "ts", v: "let a" }]);

@@ -3,8 +3,8 @@
   // second line), a `strip` tile (a sidebar strip), a `card` (a board) or a `cell` (a gallery). A mixed collection draws each item through here, so every kind looks like itself wherever it appears. Notes and documents are Craft-style page thumbnails in strips,
   // cards and galleries; an agent's chat carries its provider's mark; a Cal carries the icon and colour its person chose. Fixture only: nothing is stored here.
   import AppIcon from "./AppIcon.svelte";
-  import Av from "./Av.svelte";
-  import Mark from "./Mark.svelte";
+  import { Av } from "@calternal/ui";
+  import { Mark } from "@calternal/ui";
   import PageThumb from "./PageThumb.svelte";
   import { arr } from "../arrange.svelte";
   import { looks } from "../apps/registry";

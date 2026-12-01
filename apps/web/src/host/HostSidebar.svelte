@@ -4,8 +4,8 @@
    * and `Section.svelte`: each entry in `sidebars/*.md` is a collapsible section showing
    * its live rows directly on the wallpaper. Zero guessed icons or hardcoded field labels.
    */
-  import { Icon } from "@calternal/ui";
-  import { AppIcon, Av } from "@calternal/canvas-shell";
+  import { Av, Icon } from "@calternal/ui";
+  import { AppIcon } from "@calternal/canvas-shell";
   import { formatRelativeTime, rowBadge, rowTitle } from "./format";
   import type { CollectionDecl, KindDecl, RowData, SidebarDecl } from "./types";
 

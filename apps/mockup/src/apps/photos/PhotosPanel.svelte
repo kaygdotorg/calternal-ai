@@ -2,7 +2,7 @@
   // The Photos side panel (the seam's `panel`): for a photo its date, place (a small generated map), camera, people and albums; for an album its dates and who it is shared with; for the library its size and backup. Details and Assistant tabs as the shared panel. Fixture only.
   import { Switch } from "@calternal/ui";
   import AppIcon from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import PanelFrame from "../../shell/PanelFrame.svelte";
   import "../files/panel.css";
   import { ALBUMS, PHOTOS, albumOf, albumPhotos, bytesText, listOf, longDate, metaOf, shortDate } from "./data";

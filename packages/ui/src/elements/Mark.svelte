@@ -1,7 +1,8 @@
 <script lang="ts">
-  // A small round mark for who or what a row is about: an agent's provider (Claude, Codex, Gemini, a local model: its own glyph on its own tint, in place of initials), or a Cal's own icon on the colour its owner chose. A Cal's icon is a glyph
-  // from the icon set (drawn on the colour) or an emoji; where the system has no colour emoji font the emoji is never drawn as an empty circle: the mark falls back to a glyph on the same colour.
-  import { Icon, ICONS, type IconName } from "@calternal/ui";
+  // A small round mark for who or what a row is about: an agent's provider (Claude, Codex, Gemini, a local model: its own glyph on its own tint, in place of initials), or a chosen icon on a chosen colour. The chosen icon is a glyph
+  // from the icon set (drawn on the colour) or an emoji; where the system has no colour emoji font the emoji is never drawn as an empty circle: the mark falls back to a glyph on the same colour. `agentMark` (provider.ts) picks the properties from a plugin's declared icon.
+  import Icon from "../components/Icon.svelte";
+  import { ICONS, type IconName } from "../icons";
   let { provider, emoji, hue, size = "var(--mark, 22px)" }: { provider?: "claude" | "codex" | "gemini" | "local"; /** An icon-set name, or an emoji. */ emoji?: string; hue?: number; size?: string } = $props();
   const NAME = { claude: "Claude", codex: "Codex", gemini: "Gemini", local: "Local model" } as const;
   const glyph = $derived(emoji && /^[a-z-]+$/.test(emoji) && emoji in ICONS ? (emoji as IconName) : null);

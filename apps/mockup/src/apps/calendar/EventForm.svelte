@@ -3,7 +3,7 @@
   // Add closes the window. Fields are one line each with a hairline between, as in Mail's compose. MOTION: the form fades in and rises over `--dur-base` once the window has mostly grown (motion.ts `arrive`); the guest chips and the all-day times unfold. Fixture only.
   import { onMount, tick } from "svelte";
   import { Button, IconButton, Switch } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import type { Item } from "../../data/collections";
   import { wins, type Win } from "../../windows.svelte";
   import { arrive, unfold } from "../mail/motion";

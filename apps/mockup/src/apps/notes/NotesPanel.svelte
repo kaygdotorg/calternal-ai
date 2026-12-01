@@ -3,7 +3,7 @@
   // The Notes right panel, for the open window: four tabs. OUTLINE (the headings of the page; the one you are in is marked and follows the scroll; choosing one scrolls there over `--dur-slow` on `--ease-out`, instantly under reduced motion), LINKS (what links here, what this note links to),
   // HISTORY (versions, who and when, a restore action) and SHARING (who is on it with a role, the link). With no note open: how many notes, the folders. Flat on the background like the shell's panel.
   import { Badge, Button, Selector } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import Glyph from "../../shell/AppIcon.svelte";
   import NoteChip from "./NoteChip.svelte";
   import { DOCS, FOLDERS, docOf, headings, linksFrom, linksTo, notes } from "./data";

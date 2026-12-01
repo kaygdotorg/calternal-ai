@@ -38,8 +38,11 @@ export function inline(text: string): Inline[] {
   return out;
 }
 
+/** How a paragraph's own line ends are kept: `breaks` keeps them (a chat message, drawn with preserved white space); without it they join with a space, as Markdown says. */
+export interface MdOptions { breaks?: boolean }
+
 /** Parses Markdown into blocks. */
-export function parse(src: string): MdBlock[] {
+export function parse(src: string, options: MdOptions = {}): MdBlock[] {
   const lines = src.split("\n");
   const out: MdBlock[] = [];
   let i = 0;
@@ -69,7 +72,7 @@ export function parse(src: string): MdBlock[] {
     } else {
       const para: string[] = [];
       while (i < lines.length && lines[i]!.trim() && !/^(```|#{1,4}\s|[-*]\s|\d+\.\s|<!--.*-->\s*$)/.test(lines[i]!)) para.push(lines[i++]!);
-      out.push({ t: "p", v: inline(para.join(" ")) });
+      out.push({ t: "p", v: inline(para.join(options.breaks ? "\n" : " ")) });
     }
   }
   return out;
@@ -90,11 +93,11 @@ function finishedEnd(src: string): number {
 
 /**
  * Parses `src`, reusing what `prev` parsed when `src` only grew: the blocks before the last blank line are kept as they are and only the unfinished tail is parsed again, so a streaming message costs the
- * length of its last block per update, not of the whole message. The result equals `parse(src)` (a text that did not just grow is parsed whole). Cost: linear in the unfinished tail.
+ * length of its last block per update, not of the whole message. The result equals `parse(src, options)` (a text that did not just grow is parsed whole). `options` must be the same for every call on one message. Cost: linear in the unfinished tail.
  */
-export function parseMore(prev: Parsed | undefined, src: string): Parsed {
+export function parseMore(prev: Parsed | undefined, src: string, options: MdOptions = {}): Parsed {
   const cut = finishedEnd(src);
   const grew = !!prev && prev.cut <= cut && prev.cut > 0 && src.startsWith(prev.src.slice(0, prev.cut)) && prev.src.slice(0, prev.cut) === src.slice(0, prev.cut);
-  const head = grew ? prev!.head.concat(parse(src.slice(prev!.cut, cut))) : cut > 0 ? parse(src.slice(0, cut)) : [];
-  return { src, cut, head, blocks: head.concat(parse(src.slice(cut))) };
+  const head = grew ? prev!.head.concat(parse(src.slice(prev!.cut, cut), options)) : cut > 0 ? parse(src.slice(0, cut), options) : [];
+  return { src, cut, head, blocks: head.concat(parse(src.slice(cut), options)) };
 }

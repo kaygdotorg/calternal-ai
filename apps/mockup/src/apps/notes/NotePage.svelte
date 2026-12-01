@@ -6,7 +6,7 @@
   import NoteLook from "./NoteLook.svelte";
   import Glyph from "../../shell/AppIcon.svelte";
   import TaskRow from "../tasks/TaskRow.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import { docOf, linksTo, wordCount } from "./data";
   import { tasks, xOf } from "../tasks/data";
   import { wins } from "../../windows.svelte";

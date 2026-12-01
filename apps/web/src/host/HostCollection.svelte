@@ -6,8 +6,8 @@
    * totals and named-total diagnostics, inline primary actions, and live search.
    * Zero hardcoded app, kind, or field names.
    */
-  import { Icon, Menu, type MenuItem } from "@calternal/ui";
-  import { Av, TableShell, type TableColumn } from "@calternal/canvas-shell";
+  import { Av, Icon, Menu, type MenuItem } from "@calternal/ui";
+  import { TableShell, type TableColumn } from "@calternal/canvas-shell";
   import {
     formatCollectionTotals,
     formatFieldValue,

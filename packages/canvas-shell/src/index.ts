@@ -9,7 +9,6 @@ export { default as TableShell, type TableColumn } from "./canvas/TableShell.sve
 export { default as ItemPageShell } from "./canvas/ItemPageShell.svelte";
 export { default as Sidebar } from "./shell/Sidebar.svelte";
 export { default as AppStrip, type StripItem } from "./shell/AppStrip.svelte";
-export { default as Av } from "./shell/Av.svelte";
 export { default as AppIcon } from "./shell/AppIcon.svelte";
 export { Windows, createWindows, type Win, type WinKind } from "./windows.svelte";
 export { layout, WIDTHS } from "./layout.svelte";

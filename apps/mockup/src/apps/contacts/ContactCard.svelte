@@ -4,7 +4,7 @@
   // for everything" idea on one page. A person with nothing but a name shows an invitation to add a field, not empty headings. Fixture only.
   import AppIcon from "../../shell/AppIcon.svelte";
   import Glyph from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import ItemRow from "../../shell/Item.svelte";
   import MailLook from "../mail/MailLook.svelte";
   import EventLook from "../calendar/EventLook.svelte";

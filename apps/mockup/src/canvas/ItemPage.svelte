@@ -1,7 +1,7 @@
 <script lang="ts">
   // One item drawn big, in the look of its kind: a note's text, a mail's message, a chat's thread, a task's checklist, a file's preview, a photo, an event's date block, a contact's card, a transaction's amount, a workout's figures. Fixture only.
   import AppIcon from "../shell/AppIcon.svelte";
-  import Av from "../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import type { Item } from "../data/collections";
   let { item }: { item: Item } = $props();
   const tint = $derived(`oklch(0.78 0.08 ${item.hue ?? 205} / 0.55)`);

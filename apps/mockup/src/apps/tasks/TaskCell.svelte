@@ -4,7 +4,7 @@
   import Check from "./Check.svelte";
   import Chips from "./Chips.svelte";
   import Glyph from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import { arr } from "../../arrange.svelte";
   import { PRIORITY, projectOf, xOf } from "./data";
   import type { Item } from "../../data/collections";

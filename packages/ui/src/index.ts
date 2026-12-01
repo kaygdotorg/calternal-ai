@@ -49,3 +49,6 @@ export { Toasts, toast, undoable, undoLatest, failed, notify, track, dismiss, ty
 export { textField, type TextFieldOptions } from "./lib/textfield";
 export { scrollCue } from "./lib/scroll-cue";
 export { pressRow, pressRows, openPress, registerPreview, previewOf, LIFT_MS, MENU_MS, STILL, PRIME_MS, type PressBag } from "./lib/press";
+export { default as Av } from "./elements/Av.svelte";
+export { default as Mark } from "./elements/Mark.svelte";
+export { inline, parse, parseMore, type Inline, type MdBlock, type MdOptions, type Parsed } from "./lib/markdown";

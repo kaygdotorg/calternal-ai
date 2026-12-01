@@ -6,7 +6,7 @@
   // Shared verbatim from apps/mockup/src/shell/Sidebar.svelte.
   import type { Snippet } from "svelte";
   import { Icon, IconButton, Menu, Panel, type MenuItem } from "@calternal/ui";
-  import Av from "./Av.svelte";
+  import { Av } from "@calternal/ui";
   import { layout } from "../layout.svelte";
 
   let {

@@ -3,7 +3,7 @@
   // The Tasks right panel, for the open window. With a task: its properties as rows, where it came from, and its log. With the Tasks window itself: how the lists stand and each project's progress. Flat on the background like the shell's panel (it is the panel's own content, drawn with its tokens).
   import Glyph from "../../shell/AppIcon.svelte";
   import NoteChip from "../notes/NoteChip.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import { PRIORITY, PROJECTS, dayName, lists, tasks, xOf } from "./data";
   import { arr } from "../../arrange.svelte";
   import type { Win } from "../../windows.svelte";
