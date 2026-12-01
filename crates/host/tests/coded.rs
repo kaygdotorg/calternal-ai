@@ -326,6 +326,7 @@ mod observations;
 mod reaction_restart;
 #[path = "coded/runs.rs"]
 mod runs;
+use observations::observer;
 
 #[tokio::test]
 async fn coded_route_rejects_two_part_alias() {
