@@ -9,7 +9,7 @@
    * Zero custom shell markup or CSS; zero hardcoded plugin, kind, or field names.
    */
   import { onDestroy, onMount, untrack } from "svelte";
-  import { applyScheme, currentScheme, Grip, Toasts, type MenuItem, type ReplyPart } from "@calternal/ui";
+  import { applyScheme, currentScheme, Grip, toast, Toasts, type MenuItem, type ReplyPart } from "@calternal/ui";
   import {
     AppStrip,
     Canvas,
@@ -19,10 +19,10 @@
     watchNewWindow,
     WIDTHS,
     type StripItem,
-    type Win,
   } from "@calternal/canvas-shell";
   import "@calternal/canvas-shell/rows.css";
   import Backdrop from "../shell/Backdrop.svelte";
+  import { createApprovals } from "./approvals.svelte";
   import {
     fetchDeclarations,
     hasPendingLogout,
@@ -32,7 +32,8 @@
     subscribeAuthChannel,
     type ConnectionState,
   } from "./client";
-  import { itemMenuActions, kindHasRecords, rowTitle, type DerivedAction } from "./format";
+  import { kindHasRecords, type DerivedAction } from "./format";
+  import HostApproval from "./HostApproval.svelte";
   import HostFormSheet from "./HostFormSheet.svelte";
   import {
     buildStripItems,
@@ -56,6 +57,7 @@
   import HostSidebar from "./HostSidebar.svelte";
   import HostSignIn from "./HostSignIn.svelte";
   import HostWindowBody from "./HostWindowBody.svelte";
+  import { createWindowChrome } from "./hostWindows";
   import { loadLastOpenItem, saveLastOpenItem } from "./runs";
   import type {
     ItemDetail,
@@ -161,6 +163,8 @@
       : "calternal",
   );
 
+  const approvals = createApprovals({ getSession: () => session, getPlugins: () => plugins });
+
   const lookupCollection = (qualified: string) => findCollection(plugins, qualified);
   const lookupKind = (qualified: string) => findKind(plugins, qualified);
 
@@ -189,6 +193,7 @@
   });
 
   function cleanupLive() {
+    approvals.clear();
     runCtrl.cleanup();
     collectionSearch = {};
     liveSubs.cleanup();
@@ -213,6 +218,7 @@
       const savedOpen = loadLastOpenItem(s.space);
       const saved = savedOpen ? await readItem(s, savedOpen).catch(() => null) : null;
       declarations = decl;
+      void approvals.load();
       const firstPlugin = decl.plugins.find((p) => Object.keys(p.sidebars).length > 0) ?? decl.plugins[0] ?? null;
       activePluginId = saved?.kind.split(".")[0] ?? firstPlugin?.id ?? null;
 
@@ -301,30 +307,19 @@
     if (session) void runItemAction(session, row, action, (cfg) => (sheet = cfg), () => closeRemovedItem(row.id));
   };
 
-  function windowTitle(w: Win): string {
-    if (w.kind === "collection") return lookupCollection(w.ref)?.title ?? "";
-    if (w.kind === "item") {
-      const row = itemsById[w.ref];
-      return row ? rowTitle(row, lookupKind(row.kind) ?? undefined) : "";
-    }
-    return plugins.find((p) => p.id === w.ref)?.name ?? "";
-  }
+  const chrome = createWindowChrome({
+    getItems: () => itemsById,
+    getPlugins: () => plugins,
+    onAction: (row, action) => handleAction(row, action),
+  });
 
-  function windowExtraMenu(w: Win): MenuItem[] {
-    if (w.kind !== "item") return [];
-    const row = itemsById[w.ref];
-    const kind = row ? lookupKind(row.kind) : null;
-    if (!row || !kind) return [];
-    return itemMenuActions(row, kind).map((a) => ({ id: `op:${a.id}`, label: a.label, danger: a.danger }));
-  }
-
-  function windowMenuPick(w: Win, id: string) {
-    if (!id.startsWith("op:") || w.kind !== "item") return;
-    const row = itemsById[w.ref];
-    const kind = row ? lookupKind(row.kind) : null;
-    if (!row || !kind) return;
-    const act = itemMenuActions(row, kind).find((a) => `op:${a.id}` === id);
-    if (act) handleAction(row, act);
+  async function approved(name: string) {
+    const current = session;
+    approvals.close();
+    if (!current) return;
+    toast(`${name} is approved`);
+    declarations = await fetchDeclarations(current);
+    await approvals.load();
   }
 
   function toggleScheme() {
@@ -502,9 +497,9 @@
       {:else}
         <Canvas
           {wins}
-          titleOf={windowTitle}
-          extraMenu={windowExtraMenu}
-          onMenuPick={windowMenuPick}
+          titleOf={chrome.title}
+          extraMenu={chrome.extraMenu}
+          onMenuPick={chrome.pick}
           {narrow}
           sidebarHidden={hidden}
           onsidebar={() => (layout.leftOpen = true)}
@@ -529,6 +524,8 @@
               {pendingSends}
               {entryKeys}
               {replyParts}
+              reviews={approvals.waiting}
+              onreview={approvals.show}
               findCollection={lookupCollection}
               findKind={lookupKind}
               onsearch={setCollectionSearch}
@@ -573,6 +570,18 @@
       />
     {/if}
   </div>
+
+  {#if approvals.open}
+    <HostApproval
+      {session}
+      plugin={approvals.open}
+      onapproved={(name) => void approved(name)}
+      onclose={() => {
+        approvals.close();
+        void approvals.load();
+      }}
+    />
+  {/if}
 
   {#if sheet}
     <HostFormSheet

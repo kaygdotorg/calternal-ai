@@ -5,6 +5,7 @@
    */
   import { untrack } from "svelte";
   import { DateChip, Entry, MessageText, toast, Transcript, type MenuItem, type ReplyPart } from "@calternal/ui";
+  import type { PluginReview } from "./approvals.svelte";
   import { conversationLines, type Line } from "./conversation";
   import { canQuoteRecord, formatClock, isOutsideRecord, plainExcerpt, type ResolvedComposer, type ResolvedPickerSlot } from "./format";
   import HostComposer, { type ComposerQuote } from "./HostComposer.svelte";
@@ -25,6 +26,8 @@
     pending = [],
     replyParts = {},
     entryKeys = {},
+    reviews = [],
+    onreview,
     onsend,
     onstoprun,
     onretryrun,
@@ -45,6 +48,9 @@
     pending?: PendingSend[];
     replyParts?: Record<string, ReplyPart[]>;
     entryKeys?: Record<string, string>;
+    /** Approvals waiting for the space's Owner. */
+    reviews?: PluginReview[];
+    onreview?: (plugin: string) => void;
     onsend: (body: string, quoteAnchor: string | undefined, selectedFiller: string | null, requestKey: string) => Promise<void>;
     onstoprun?: () => void;
     onretryrun?: () => void;
@@ -215,6 +221,8 @@
       {composer}
       {pickerSlot}
       {plugins}
+      {reviews}
+      {onreview}
       bind:quoting
       runIsActive={active}
       stopDisabled={run?.status === "stopping" || !run?.id}

@@ -5,6 +5,7 @@
    */
   import type { Win } from "@calternal/canvas-shell";
   import type { ReplyPart } from "@calternal/ui";
+  import type { PluginReview } from "./approvals.svelte";
   import { hostCall } from "./client";
   import {
     kindHasRecords,
@@ -44,6 +45,8 @@
     pendingSends,
     entryKeys,
     replyParts,
+    reviews,
+    onreview,
     findCollection,
     findKind,
     onsearch,
@@ -75,6 +78,8 @@
     pendingSends: PendingSend[];
     entryKeys: Record<string, string>;
     replyParts: Record<string, ReplyPart[]>;
+    reviews: PluginReview[];
+    onreview: (plugin: string) => void;
     findCollection: (qualified: string) => CollectionDecl | null;
     findKind: (qualified: string) => KindDecl | null;
     onsearch: (cid: string, query: string) => void;
@@ -144,6 +149,8 @@
           pending={pendingSends.filter((p) => p.itemId === row.id)}
           {replyParts}
           {entryKeys}
+          {reviews}
+          {onreview}
           onsend={(body, quote, filler, key) => onsend(row, kind, body, quote, filler, key)}
           onstoprun={() => onstoprun(row.id)}
           onretryrun={() => onretryrun(row.id)}

@@ -11,9 +11,10 @@
   /**
    * The state behind the Composer element for one records item: the draft (kept in this browser when the composer's binding names a draft state), the chosen agent (for one gesture: a sent message clears it, since a
    * remembered agent would decide where later text goes), the quote, and the request key that stays the same across retries of a failed send. A failed send puts the words, the quote and the choice back.
-   * The caller keys this component by item.
+   * The agents waiting for the Owner's approval that this composer's picker could use are offered beside the installed ones. The caller keys this component by item.
    */
   import { Composer } from "@calternal/ui";
+  import { reviewNeed, type PluginReview, type ReviewNeed } from "./approvals.svelte";
   import { humanize, type ResolvedComposer, type ResolvedPickerSlot } from "./format";
   import type { PluginDecl, RowData } from "./types";
 
@@ -22,6 +23,8 @@
     composer,
     pickerSlot,
     plugins = [],
+    reviews = [],
+    onreview,
     quoting = $bindable<ComposerQuote | null>(null),
     runIsActive = false,
     stopDisabled = false,
@@ -32,6 +35,8 @@
     composer: ResolvedComposer;
     pickerSlot: ResolvedPickerSlot | null;
     plugins?: PluginDecl[];
+    reviews?: PluginReview[];
+    onreview?: (plugin: string) => void;
     quoting?: ComposerQuote | null;
     runIsActive?: boolean;
     stopDisabled?: boolean;
@@ -39,12 +44,23 @@
     onstoprun?: () => void;
   } = $props();
 
+  const HINT: Record<ReviewNeed, string> = { new: "Needs your approval", image: "Its image changed", update: "An update waits" };
+  /** The waiting reviews of this picker's own agents. */
+  const waiting = $derived(
+    pickerSlot
+      ? reviews.filter((r) => r.plugin === pickerSlot.slot.recommended || pickerSlot.fillers.some((f) => f.plugin === r.plugin))
+      : [],
+  );
   const agents = $derived(
     pickerSlot
       ? {
           slot: pickerSlot.slot.name,
           label: pickerSlot.label,
-          options: pickerSlot.fillers.map((f) => ({ id: f.plugin, label: f.label, icon: plugins.find((p) => p.id === f.plugin)?.icon })),
+          // An agent whose image changed cannot start, so only its review is offered.
+          options: pickerSlot.fillers
+            .filter((f) => !waiting.some((r) => r.plugin === f.plugin && reviewNeed(r) === "image"))
+            .map((f) => ({ id: f.plugin, label: f.label, icon: plugins.find((p) => p.id === f.plugin)?.icon })),
+          reviews: waiting.map((r) => ({ id: r.plugin, label: r.name, hint: HINT[reviewNeed(r)!] })),
         }
       : undefined,
   );
@@ -123,5 +139,6 @@
   {stopDisabled}
   onsend={send}
   onstop={onstoprun}
+  {onreview}
   oninput={saveDraft}
 />

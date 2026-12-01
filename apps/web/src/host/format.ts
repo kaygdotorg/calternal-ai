@@ -354,7 +354,8 @@ export function resolvePickerSlot(
     if (slot.name === excludeSlotName) continue;
     if (slot.cardinality !== "single" || slot.pickedBy !== "person") continue;
     const opFillers = slot.fillers.filter((f) => f.kind === "operation");
-    if (!opFillers.length) continue;
+    // A slot with a recommended plugin is offered with no filler yet: the Owner may still have that plugin to approve.
+    if (!opFillers.length && !slot.recommended) continue;
     return {
       slot,
       label: slot.label?.trim() || humanize(slot.name),

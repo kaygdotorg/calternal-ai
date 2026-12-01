@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The composer at the foot of a conversation: a text field, "Ask an agent" with the installed agents, and the one round button. The field grows with its text up to 8 rem. Return sends where there is a hardware
+  // The composer at the foot of a conversation: a text field, "Ask an agent" with the installed agents (and, for the space's Owner, those waiting for approval, which `onreview` opens), and the one round button. The field grows with its text up to 8 rem. Return sends where there is a hardware
   // keyboard (Shift+Return starts a line); on a touch screen Return starts a line and the button sends. A chosen agent is named on a line above the field, with a control to take it off; the quoted passage sits there too.
   // While a run is going and there is nothing that may be sent (the field is empty, or an agent is chosen, which would start a second run) the round button is Stop: the same circle turned to the ink with a solid rounded
   // square, the two glyphs crossing over `--dur-fast`. The element holds no request state: the caller gives `busy` while a send is under way and decides what a send does.
@@ -11,7 +11,7 @@
   import Mark from "./Mark.svelte";
   import Reveal from "./Reveal.svelte";
   import { agentMark } from "./provider";
-  import type { AgentOption, QuoteData } from "./types";
+  import type { AgentOption, AgentReview, QuoteData } from "./types";
   let {
     value = $bindable(""),
     picked = $bindable<string | null>(null),
@@ -26,6 +26,7 @@
     stopDisabled = false,
     onsend,
     onstop,
+    onreview,
     oninput,
     leading,
   }: {
@@ -33,8 +34,8 @@
     picked?: string | null;
     label: string;
     sendLabel?: string;
-    /** The agents that can be asked; `slot` is the stable name of the choice. */
-    agents?: { slot: string; label: string; options: AgentOption[] };
+    /** The agents that can be asked, and those waiting for approval; `slot` is the stable name of the choice. */
+    agents?: { slot: string; label: string; options: AgentOption[]; reviews?: AgentReview[] };
     quote?: (QuoteData & { id: string }) | null;
     onclearquote?: () => void;
     error?: string;
@@ -43,6 +44,7 @@
     stopDisabled?: boolean;
     onsend: () => void;
     onstop?: () => void;
+    onreview?: (id: string) => void;
     oninput?: () => void;
     leading?: Snippet;
   } = $props();
@@ -53,7 +55,17 @@
   // What the closing strips still show.
   let lastAgent = $state<AgentOption | null>(null), lastQuote = $state<(QuoteData & { id: string }) | null>(null);
   $effect.pre(() => { if (chosen) lastAgent = chosen; if (quote) lastQuote = quote; });
-  const items = $derived<MenuItem[]>((agents?.options ?? []).map((o) => ({ id: o.id, label: o.label, icon: o.icon && o.icon in ICONS ? (o.icon as IconName) : undefined })));
+  const REVIEW = "review:";
+  const items = $derived<MenuItem[]>([
+    ...(agents?.options ?? []).map((o) => ({ id: o.id, label: o.label, icon: o.icon && o.icon in ICONS ? (o.icon as IconName) : undefined })),
+    ...(agents?.reviews ?? []).map((r) => ({ id: `${REVIEW}${r.id}`, label: `Review ${r.label}`, sub: r.hint, icon: "shield" as const })),
+  ]);
+  function pick(id: string) {
+    askOpen = false;
+    if (id.startsWith(REVIEW)) return onreview?.(id.slice(REVIEW.length));
+    picked = id;
+    field?.focus();
+  }
   let askOpen = $state(false), askEl = $state<HTMLElement | null>(null), field = $state<HTMLTextAreaElement>();
 
   /** Fits the field's height to its text. */
@@ -94,7 +106,7 @@
   <div class="row">
     {@render leading?.()}
     <textarea bind:this={field} rows="1" bind:value use:textField use:watch placeholder={label} aria-label={label} {oninput} onkeydown={key}></textarea>
-    {#if agents?.options.length}
+    {#if agents && items.length}
       <button type="button" class="ask-b" bind:this={askEl} aria-haspopup="menu" aria-expanded={askOpen} aria-label={agents.label} data-slot-picker={agents.slot} data-selected-filler={chosen?.id ?? ""} onclick={() => (askOpen = !askOpen)}><Icon name="spark" inline /><span class="lbl">{agents.label}</span></button>
     {/if}
     <button type={stops ? "button" : "submit"} class="send" class:stop={stops} disabled={stops ? stopDisabled : !sendable} aria-label={stops ? "Stop" : sendLabel} onclick={stops ? (e) => { e.preventDefault(); onstop?.(); } : undefined}>
@@ -103,7 +115,7 @@
     </button>
   </div>
   {#if agents}
-    <Menu open={askOpen} {items} label={agents.label} onpick={(id) => { picked = id; askOpen = false; field?.focus(); }} onclose={() => (askOpen = false)} trigger={askEl} />
+    <Menu open={askOpen} {items} label={agents.label} onpick={pick} onclose={() => (askOpen = false)} trigger={askEl} />
   {/if}
 </form>
 

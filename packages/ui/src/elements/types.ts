@@ -52,3 +52,13 @@ export interface AgentOption {
   /** Its provider icon token. */
   icon?: string | null;
 }
+
+/** An agent that waits for the space Owner's approval before it can be asked, or before its change applies. */
+export interface AgentReview {
+  /** Stable id returned when picked. */
+  id: string;
+  /** The agent's name. */
+  label: string;
+  /** Why it waits, in a few words. */
+  hint: string;
+}

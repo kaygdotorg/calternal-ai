@@ -63,5 +63,5 @@ export { default as MessageText } from "./elements/MessageText.svelte";
 export { default as CodeBlock } from "./elements/CodeBlock.svelte";
 export { default as ToolCalls } from "./elements/ToolCalls.svelte";
 export { default as Composer } from "./elements/Composer.svelte";
-export type { AgentOption, EntryAuthor, QuoteData, ReplyPart, ToolCallData, ToolState } from "./elements/types";
+export type { AgentOption, AgentReview, EntryAuthor, QuoteData, ReplyPart, ToolCallData, ToolState } from "./elements/types";
 export { inline, parse, parseMore, type Inline, type MdBlock, type MdOptions, type Parsed } from "./lib/markdown";
