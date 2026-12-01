@@ -39,6 +39,7 @@ pub(crate) fn state(
     actor: &Actor,
     input: State,
     key: Option<String>,
+    event: Option<&str>,
 ) -> Result<Value> {
     let (item, name, set, base) = match input {
         State::Get { item, key } => (item, key, None, None),
@@ -117,10 +118,11 @@ pub(crate) fn state(
             "Viewer state exceeds 64 KiB for this plugin.",
         ));
     }
-    let receipt = space.receipt(
+    let receipt = space.receipt_for_effect(
         &format!("state:{}", serde_json::to_string(actor).map_err(internal)?),
         key.as_deref(),
         &serde_json::to_vec(&(item, &name, &value, base)).map_err(internal)?,
+        event,
     )?;
     if let Some(replay) = receipt.as_ref().and_then(|receipt| receipt.replay.clone()) {
         return Ok(replay);

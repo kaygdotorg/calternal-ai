@@ -5,6 +5,7 @@ mod declared;
 use apply::{apply, authorize_change};
 
 use crate::declarations::{Fields, Kind, OperationForm, apply_fields, extensions, write_item};
+use crate::reactions::Observations;
 use crate::records::{self, Record};
 use crate::space::{Head, ITEM_BYTES, Receipt, Row, Space};
 use crate::{WRITE_BYTES, identity, internal, result};
@@ -98,25 +99,12 @@ pub(crate) struct PreparedWrite {
     pub(crate) receipt: Option<Receipt>,
 }
 
-impl PreparedWrite {
-    pub(crate) fn targets(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.input.changes.iter().filter_map(|change| match change {
-            Change::Add { .. } => None,
-            Change::Update { item, .. }
-            | Change::Perform { item, .. }
-            | Change::Remove { item }
-            | Change::Append { item, .. }
-            | Change::Edit { item, .. }
-            | Change::Redact { item, .. } => Some(*item),
-        })
-    }
-}
-
 pub(crate) fn prepare(
     space: &Space,
     actor: &Actor,
     input: Write,
     key: Option<String>,
+    event: Option<&str>,
 ) -> Result<PreparedWrite> {
     if input.changes.is_empty() || input.changes.len() > 1_000 {
         return Err(Error::invalid_input(
@@ -131,7 +119,12 @@ pub(crate) fn prepare(
     let receipt = if input.preview {
         None
     } else {
-        space.receipt(&format!("write:{identity}"), key.as_deref(), &encoded)?
+        space.receipt_for_effect(
+            &format!("write:{identity}"),
+            key.as_deref(),
+            &encoded,
+            event,
+        )?
     };
     Ok(PreparedWrite {
         input,
@@ -140,7 +133,13 @@ pub(crate) fn prepare(
     })
 }
 
-pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -> Result<Written> {
+/// Validate, reserve deliveries and publish one write while the space lock is held.
+pub(crate) fn write(
+    space: &mut Space,
+    actor: &Actor,
+    prepared: PreparedWrite,
+    mut observations: Option<Observations>,
+) -> Result<Written> {
     let PreparedWrite {
         input,
         identity,
@@ -161,7 +160,16 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
         space.permits(actor, &head.kind, true)?;
         let kind = space.kind(&head.kind)?;
         operation(&kind, actor, "append record", None)?;
-        let value = records::append(space, actor, head, record.clone(), now, receipt.as_ref())?;
+        let value = records::append(
+            space,
+            actor,
+            head,
+            record.clone(),
+            now,
+            receipt.as_ref(),
+            observations,
+            None,
+        )?;
         return Ok(Written {
             value,
             disposition: Disposition::Committed,
@@ -305,7 +313,7 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
             return Err(Error::new(ErrorCode::TooLarge, "The item exceeds 32 MiB."));
         }
         current.row.head.version += 1;
-        current.row.head.edited = now;
+        current.row.head.edited = current.row.head.edited.max(now);
         current.row.head.length = current.bytes.len() as u64;
         outputs.push(json!({"id":item,"version":current.row.head.version}));
         if let Some(anchor) = &anchor {
@@ -364,6 +372,19 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
         });
     }
 
+    let deliveries = if let Some(mut observations) = observations.take() {
+        for (id, current) in &working {
+            observations.item(
+                space,
+                *id,
+                (!current.retired).then_some(&current.row),
+                Some(&current.records),
+            )?;
+        }
+        Some(observations.reserve(space)?)
+    } else {
+        None
+    };
     space.recovery_needed = true;
     let mut placements = Vec::new();
     let mut instruction_paths = std::collections::BTreeSet::new();
@@ -457,6 +478,9 @@ pub(crate) fn write(space: &mut Space, actor: &Actor, prepared: PreparedWrite) -
     }
     if let Some(receipt) = receipt {
         receipt.store(&tx, &value, now)?;
+    }
+    if let Some(deliveries) = deliveries {
+        deliveries.store(&tx, actor.account, now)?;
     }
     tx.execute(
         "INSERT INTO publication VALUES(1,?1)",

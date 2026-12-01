@@ -17,25 +17,35 @@ impl Space {
         Ok(())
     }
 
+    /// Validate and prepare a write, optionally scoped to a reaction event.
     pub(crate) fn prepare_write(
         &self,
         actor: &Actor,
         call: Call,
+        event: Option<&str>,
     ) -> Result<crate::write::PreparedWrite> {
         self.check_actor(actor)?;
-        crate::write::prepare(self, actor, decode(call.input)?, call.idempotency_key)
+        crate::write::prepare(
+            self,
+            actor,
+            decode(call.input)?,
+            call.idempotency_key,
+            event,
+        )
     }
 
+    /// Execute a write without a reaction event.
     pub(crate) fn write_call(
         &mut self,
         actor: &Actor,
         call: Call,
     ) -> Result<crate::write::Written> {
-        let prepared = self.prepare_write(actor, call)?;
-        crate::write::write(self, actor, prepared)
+        let prepared = self.prepare_write(actor, call, None)?;
+        crate::write::write(self, actor, prepared, None)
     }
 
-    pub(crate) fn call(&mut self, actor: &Actor, call: Call) -> Result<Value> {
+    /// Dispatch a synchronous space call with its optional reaction event.
+    pub(crate) fn call(&mut self, actor: &Actor, call: Call, event: Option<&str>) -> Result<Value> {
         if call.call == "s.write" {
             return Ok(self.write_call(actor, call)?.value);
         }
@@ -53,9 +63,13 @@ impl Space {
             "s.refusals.set" => self.set_refusal(actor, call.input),
             "s.query" => crate::query::query(self, actor, decode(call.input)?),
             "s.read" => crate::query::read(self, actor, decode(call.input)?),
-            "s.state" => {
-                crate::query::state(self, actor, decode(call.input)?, call.idempotency_key)
-            }
+            "s.state" => crate::query::state(
+                self,
+                actor,
+                decode(call.input)?,
+                call.idempotency_key,
+                event,
+            ),
             "index.rebuild" if actor.via.is_none() => {
                 self.rebuild()?;
                 Ok(json!({"items":self.rows.len()}))

@@ -78,28 +78,7 @@ pub(super) fn apply(
         }
         Change::Append { record, .. } => {
             operation(kind, actor, "append record", None)?;
-            let inputs = space
-                .has_refusals(kind.compiled, owner, "append record")
-                .then(|| record.refusal_inputs());
-            let (row, bytes) = records::encode(
-                space,
-                kind,
-                actor,
-                record,
-                None,
-                (item.bytes.len() as u64, head.version + 1),
-                now,
-            )?;
-            if let Some((inputs, body)) = inputs {
-                space.check_refusals(
-                    owner,
-                    kind.compiled,
-                    "append record",
-                    Some(&item.row.fields),
-                    &inputs,
-                    body.as_deref(),
-                )?;
-            }
+            let (_, row, bytes) = records::make_append(space, &item.row, actor, record, now, None)?;
             let anchor = row.anchor.clone();
             item.records.push(row);
             item.bytes.extend_from_slice(&bytes);
@@ -113,7 +92,7 @@ pub(super) fn apply(
             let inputs = space
                 .has_refusals(kind.compiled, owner, "change record")
                 .then(|| record.refusal_inputs());
-            let (row, bytes) = records::encode(
+            let (row, bytes, _) = records::encode(
                 space,
                 kind,
                 actor,

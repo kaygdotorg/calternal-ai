@@ -41,7 +41,7 @@ impl Fixture {
             input: json!({"changes":[{"op":"add","kind":"calternal-chat.chats","fields":{"title":title}}]}),
             idempotency_key: None,
             slot_selection: None,
-        }).unwrap();
+        }, None).unwrap();
         let item = serde_json::from_value(value["changes"][0]["id"].clone()).unwrap();
         self.space.row(item).unwrap().head.clone()
     }
@@ -64,8 +64,15 @@ impl Fixture {
             fields: Fields::new(),
             body: Some(MESSAGE.to_owned()),
         };
-        let (next, record, bytes) =
-            make_append(&self.space, head, &self.actor, input, at, Some(&receipt)).unwrap();
+        let (next, record, bytes) = make_append(
+            &self.space,
+            self.space.row(head.id).unwrap(),
+            &self.actor,
+            input,
+            at,
+            Some(&receipt),
+        )
+        .unwrap();
         (append_result(&next, &record), bytes)
     }
 
@@ -79,9 +86,18 @@ impl Fixture {
             .receipt(&self.scope(), Some(GESTURE), REQUEST)
             .unwrap()
             .unwrap();
-        let (next, record, bytes) =
-            make_append(&self.space, head, &self.actor, input, at, Some(&receipt)).unwrap();
+        let (next, record, bytes) = make_append(
+            &self.space,
+            self.space.row(head.id).unwrap(),
+            &self.actor,
+            input,
+            at,
+            Some(&receipt),
+        )
+        .unwrap();
         super::append::Pending {
+            stopped_run: None,
+            deliveries: Default::default(),
             next,
             record,
             actor: &self.actor,
@@ -160,7 +176,7 @@ fn a_sealed_append_without_preparation_cannot_promote_a_retry() {
         input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":equivalent_body}}]}),
         idempotency_key: Some(GESTURE.into()),
         slot_selection: None,
-    }).unwrap_err();
+    }, None).unwrap_err();
     assert_eq!(error.code, calternal_types::ErrorCode::Conflict);
     f.verify_outside(&head);
 }
@@ -220,7 +236,7 @@ fn the_author_can_edit_only_inside_the_declared_window() {
     let kind = f.space.kind(&head.kind).unwrap();
     let (_, record, _) = make_append(
         &f.space,
-        &head,
+        f.space.row(head.id).unwrap(),
         &f.actor,
         Input {
             fields: Fields::new(),
@@ -238,7 +254,7 @@ fn the_author_can_edit_only_inside_the_declared_window() {
 fn recovered_append_keeps_authenticated_milliseconds() {
     let mut f = Fixture::new();
     let head = f.add("Precise");
-    let at = calternal_types::now_ms().div_euclid(60_000) * 60_000 + 59_123;
+    let at = head.edited.div_euclid(60_000) * 60_000 - 877;
     let tail = f.prepare_at(&head, at);
     f.append_uncommitted(&head, &tail);
     let f = f.reopen();
@@ -250,7 +266,7 @@ fn recovered_append_keeps_authenticated_milliseconds() {
 }
 
 #[test]
-fn legacy_account_label_uses_the_visible_directory_name() {
+fn account_label_uses_the_visible_directory_name() {
     let mut f = Fixture::new();
     let head = f.add("Legacy author label");
     f.space.call(&f.actor, Call {
@@ -258,11 +274,7 @@ fn legacy_account_label_uses_the_visible_directory_name() {
         input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":MESSAGE}}]}),
         idempotency_key: None,
         slot_selection: None,
-    }).unwrap();
-    f.space
-        .db
-        .execute("ALTER TABLE records DROP COLUMN run_writer", [])
-        .unwrap();
+    }, None).unwrap();
     let mut f = f.reopen();
     f.space.owner_display = Some((f.actor.account, "Current name".into()));
     let head = &f.space.row(head.id).unwrap().head;
@@ -317,10 +329,12 @@ fn recovered_run_append_authenticates_run_id_plugin_and_milliseconds() {
         })
     );
     let header = text.lines().next().unwrap();
-    let (_, Some(encoded_plugin)) = seal::run_stamp(header).unwrap() else {
-        panic!("expected the starting harness in the seal");
-    };
-    let altered = text.replacen(encoded_plugin, "b3RoZXI", 1);
+    assert_eq!(
+        seal::run_stamp(header).unwrap(),
+        Some((id, Some(plugin.into())))
+    );
+    let (before_plugin, _) = header.rsplit_once('.').unwrap();
+    let altered = text.replacen(header, &format!("{before_plugin}.b3RoZXI-->"), 1);
     assert!(
         seal::verify(&f.space, &head, altered.as_bytes())
             .unwrap()
@@ -336,7 +350,79 @@ fn recovered_run_append_authenticates_run_id_plugin_and_milliseconds() {
     let f = f.reopen();
     let rows = f.space.records(head.id).unwrap();
     assert_eq!(rows[0].at, at);
-    assert_eq!(rows[0].run.as_ref().unwrap().plugin, plugin);
+    let head = &f.space.row(head.id).unwrap().head;
+    let bytes = f.space.read_verified(head, &rows).unwrap();
+    let views = f
+        .space
+        .record_views(head, &bytes, &rows, &f.space.kind(&head.kind).unwrap())
+        .unwrap();
+    assert_eq!(views[0]["writer"]["plugin"], plugin);
+
+    // Make a throwaway nine-column ledger, then open its copy as a new host.
+    f.space
+        .db
+        .execute("ALTER TABLE records ADD COLUMN run_writer TEXT", [])
+        .unwrap();
+    f.space
+        .db
+        .execute(
+            "UPDATE records SET run_writer=?1",
+            [serde_json::to_string(&claim.run).unwrap()],
+        )
+        .unwrap();
+    let item = head.id;
+    let Fixture {
+        root,
+        id,
+        actor,
+        space,
+    } = f;
+    drop(space);
+    let copied = tempfile::tempdir().unwrap();
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-a")
+            .arg(root.path().join("."))
+            .arg(copied.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let space = Space::open(copied.path(), id, 7 * 86_400_000).unwrap();
+    let copied = Fixture {
+        root: copied,
+        id,
+        actor,
+        space,
+    };
+    let head = &copied.space.row(item).unwrap().head;
+    let rows = copied.space.records(head.id).unwrap();
+    let bytes = copied.space.read_verified(head, &rows).unwrap();
+    assert_eq!(
+        copied
+            .space
+            .record_views(head, &bytes, &rows, &copied.space.kind(&head.kind).unwrap())
+            .unwrap(),
+        views,
+    );
+    // The rollback release uses a positional eight-value insert.
+    copied
+        .space
+        .db
+        .execute(
+            "INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                head.id.to_string(),
+                "rollback",
+                0,
+                0,
+                copied.actor.account.to_string(),
+                at,
+                &[0u8; 32][..],
+                99
+            ],
+        )
+        .unwrap();
 }
 
 #[test]
@@ -358,7 +444,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
             .unwrap();
         let (next, record, bytes) = make_append(
             &f.space,
-            &head,
+            f.space.row(head.id).unwrap(),
             &f.actor,
             input,
             calternal_types::now_ms(),
@@ -367,6 +453,8 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
         .unwrap();
         let expected = append_result(&next, &record);
         Pending {
+            stopped_run: None,
+            deliveries: Default::default(),
             next,
             record,
             actor: &f.actor,
@@ -393,7 +481,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
                     input: json!({"changes":[{"op":"append record","item":head.id,"record":{"body":MESSAGE}}]}),
                     idempotency_key: Some(GESTURE.into()),
                     slot_selection: None,
-                }).unwrap();
+                }, None).unwrap();
                 assert_eq!(f.space.records(head.id).unwrap().len(), 1);
             }
             "outside" => {
@@ -434,7 +522,7 @@ fn linked_prompt_reads_and_verifies_only_its_record() {
             input: json!({"changes":[{"op":"append record","item":item.id,"record":{"body":text}}]}),
             idempotency_key: None,
             slot_selection: None,
-        }).unwrap();
+        }, None).unwrap();
     }
     let head = &f.space.row(item.id).unwrap().head;
     let records = f.space.records(item.id).unwrap();

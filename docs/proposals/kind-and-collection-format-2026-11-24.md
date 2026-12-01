@@ -1926,9 +1926,12 @@ The Chat-first build uses this scope only.
   selector names. The host validates and stores names, not handler
   code from the probe, and reuses those registrations. Prefix a
   selector with `collection:` to distinguish it from a kind.
-- **At least once, with a key.** Each write is keyed as (event key, index
-  of the write within the run), so a replayed handler that writes in the
-  same order replays exactly (review 21).
+- **Durable delivery, with named effects.** Publication stores the exact
+  change deliveries. The host rechecks authority and retries on startup
+  and during normal operation. A handler can run twice. Each write,
+  state setter and nested call uses the event key and an explicit
+  `effectKey`, so a retry can skip earlier effects in another branch.
+  The host stops retrying after six attempts and saves a bounded failure record.
 - **Coalescing:** changes are coalesced per item.
 - **Loops:** call depth travels with the event key across deliveries. A
   plugin never receives `on.after` or `on.change` for a commit its own code

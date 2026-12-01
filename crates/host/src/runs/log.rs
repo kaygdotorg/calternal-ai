@@ -39,6 +39,7 @@ enum Output {
     Exit {
         code: Option<i32>,
         signal: Option<i32>,
+        error: Option<String>,
     },
 }
 
@@ -51,6 +52,27 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    pub(super) fn stored_exit(
+        run: Uuid,
+        offset: Option<u64>,
+        outcome: calternal_machine::protocol::ExitInfo,
+    ) -> Self {
+        let offset = offset.unwrap_or(0).saturating_add(1);
+        Self {
+            run,
+            offset,
+            stopped: true,
+            chunks: vec![Chunk {
+                offset,
+                output: Output::Exit {
+                    code: outcome.code,
+                    signal: outcome.signal,
+                    error: outcome.error,
+                },
+            }],
+        }
+    }
+
     pub(crate) fn offset(&self) -> u64 {
         self.offset
     }
@@ -111,6 +133,7 @@ impl Log {
                     RunEventKind::Exit(exit) => Output::Exit {
                         code: exit.code,
                         signal: exit.signal,
+                        error: exit.error.clone(),
                     },
                 },
             })

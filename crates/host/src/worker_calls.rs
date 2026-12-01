@@ -1,8 +1,9 @@
 //! Dispatches installed code through the same authorized route as session calls.
 mod delivery;
 mod extensions;
+mod invocation;
 
-use crate::declarations::{Plugin, apply_fields};
+use crate::declarations::Plugin;
 use crate::space::Space;
 use crate::{Call, Host, SlotSelection, internal};
 use calternal_format::Operation;
@@ -38,6 +39,8 @@ impl InstalledCode {
 #[derive(Clone, Default)]
 pub(crate) struct Chain {
     pub(crate) plugins: Vec<String>,
+    /// Event that keeps receipts alive until its acknowledgment.
+    pub(crate) change_event: Option<String>,
     pub(crate) request: Option<String>,
     pub(crate) session_item: Option<Uuid>,
     pub(crate) run: Option<crate::runs::RunScopeGrant>,
@@ -222,66 +225,6 @@ impl Space {
     pub(crate) fn coded(&self, name: &str) -> Result<()> {
         self.target(name).map(|_| ())
     }
-
-    fn invocation<'a>(
-        &self,
-        actor: &Actor,
-        name: &str,
-        input: &'a Value,
-    ) -> Result<(Invocation, Cow<'a, Value>)> {
-        let target = self.target(name)?;
-        let kind = format!("{}.{}", target.owner, target.definition.id);
-        let selector = if target.extension.is_some() {
-            format!("{kind}.{}", target.operation.name)
-        } else {
-            format!("{}.{}", target.definition.id, target.operation.name)
-        };
-        if target.extension.is_none() && target.operation.condition.is_some() {
-            return Err(Error::forbidden(
-                "Conditional coded operations are outside this host slice.",
-            ));
-        }
-        let item = if target.operation.inputs.contains_key("item") {
-            let id = input
-                .get("item")
-                .and_then(Value::as_str)
-                .and_then(|raw| Uuid::parse_str(raw).ok())
-                .ok_or_else(|| Error::invalid_input("Supply the target item UUID under item."))?;
-            let row = self.row(id)?;
-            if row.head.kind != kind {
-                return Err(Error::not_found("Item was not found."));
-            }
-            self.permits(actor, &row.head.kind, false)?;
-            extensions::checked_input(&target, row, input)?;
-            Some(row)
-        } else {
-            None
-        };
-        let input = crate::declarations::composer::checked_input(
-            self,
-            actor,
-            target.owner,
-            name,
-            target.operation,
-            item,
-            input,
-        )?;
-        if !target.operation.inputs.is_empty() {
-            let fields = serde_json::from_value(input.as_ref().clone())
-                .map_err(|_| Error::invalid_input("Expected the operation's declared inputs."))?;
-            let mut normalized = serde_json::Map::new();
-            apply_fields(&target.operation.inputs, &mut normalized, fields, false)?;
-        }
-        Ok((
-            Invocation {
-                plugin: target.plugin.into(),
-                selector,
-                canonical: name.to_owned(),
-                item: item.map(|row| row.head.id),
-            },
-            input,
-        ))
-    }
 }
 
 pub(crate) fn validate_registrations(
@@ -374,13 +317,7 @@ impl Host {
                 "s.declarations" | "s.query" | "s.read" | "s.write" | "s.state" | "s.me"
                 | "s.space" | "s.refusals.set" | "index.rebuild" => {
                     tokio::task::spawn_blocking(move || {
-                        self.call_scoped(
-                            actor,
-                            space,
-                            call,
-                            chain.session.as_ref(),
-                            chain.run.as_ref(),
-                        )
+                        self.call_scoped(actor, space, call, &chain)
                     })
                     .await
                     .map_err(internal)?
@@ -407,6 +344,7 @@ impl Host {
         let scope = run.map(|grant| grant.item);
         let ancestry = chain.plugins.clone();
         let session = chain.session.clone();
+        let change_event = chain.change_event.clone();
         let ready = tokio::task::spawn_blocking(move || {
             host.with_space(&who, space, |storage| {
                 let _admission = host.admit_session_blocking(session.as_ref())?;
@@ -460,6 +398,21 @@ impl Host {
                     ));
                 }
                 let keyed = call.idempotency_key.is_some();
+                if !keyed
+                    && session.is_some()
+                    && who.via.is_none()
+                    && storage.plugins[&invocation.plugin]
+                        .manifest
+                        .slots
+                        .values()
+                        .any(|slot| {
+                            slot.composer.is_some()
+                                && slot.input_operation.as_deref()
+                                    == Some(invocation.selector.as_str())
+                        })
+                {
+                    return Err(Error::invalid_input("A composer send needs a request key."));
+                }
                 let original = call
                     .idempotency_key
                     .take()
@@ -510,7 +463,12 @@ impl Host {
                     ))
                     .map_err(internal)?;
                     let receipt = storage
-                        .receipt(&actor_key, Some(&key), &fingerprint)?
+                        .receipt_for_effect(
+                            &actor_key,
+                            Some(&key),
+                            &fingerprint,
+                            change_event.as_deref(),
+                        )?
                         .expect("coded gesture key");
                     if receipt.replay.is_none() {
                         let tx = storage.db.transaction().map_err(internal)?;
@@ -551,6 +509,7 @@ impl Host {
         chain.selection = selection;
         chain.plugins.push(invocation.plugin.clone());
         let request = chain.request.get_or_insert_with(|| key.clone()).clone();
+        let durable = chain.change_event.is_some();
         self.deliver(
             endpoint,
             match &chain.run {
@@ -568,6 +527,7 @@ impl Host {
                 space,
                 event: Event {
                     kind: EventKind::Call,
+                    durable,
                     key,
                     item: invocation.item,
                     before: None,

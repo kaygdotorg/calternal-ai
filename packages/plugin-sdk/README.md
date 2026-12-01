@@ -36,3 +36,9 @@ primitives-only API. For TypeScript checking, use the same
 `calternal-operations` value in `customConditions`. The
 [frame contract](../../docs/reviews/plugin-frames-2026-11-27.md) describes
 the host calls and worker launch.
+
+Change handlers can run again after a host restart. Pass a stable
+`effectKey` to `s.write`, `s.state.set` and `s.call` for each effect in a
+change handler and any operation it calls. Use the same key and inputs
+for the same effect, even when the handler skips an earlier effect on retry.
+Keys accept up to 40 letters, digits, hyphens or underscores.

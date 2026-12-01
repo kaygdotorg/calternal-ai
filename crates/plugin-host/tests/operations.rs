@@ -79,6 +79,7 @@ fn delivery(
         space,
         event: Event {
             kind,
+            durable: false,
             key: key.into(),
             item: Some(item),
             before: None,
@@ -211,7 +212,7 @@ async fn lazy_reuse_space_isolation_idle_restart_and_crash() {
 }
 
 #[tokio::test]
-async fn change_replay_uses_host_owned_write_ordinals() {
+async fn change_replay_uses_named_effect_keys() {
     let space = SpaceId::new();
     let actor = AccountId::new();
     let item = Uuid::new_v4();
@@ -247,12 +248,12 @@ async fn change_replay_uses_host_owned_write_ordinals() {
     assert_eq!(
         *keys.lock().unwrap(),
         [
-            Some("committed-change:write:0".into()),
+            Some("committed-change:write:named:one".into()),
             None,
-            Some("committed-change:write:1".into()),
-            Some("committed-change:write:0".into()),
+            Some("committed-change:write:named:two".into()),
+            Some("committed-change:write:named:one".into()),
             None,
-            Some("committed-change:write:1".into()),
+            Some("committed-change:write:named:two".into()),
         ]
     );
 }
