@@ -4,6 +4,51 @@ set -euo pipefail
 umask 077
 
 checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [[ ${1:-} == --subscription && $# == 1 ]]; then
+    ip=10.69.69.237
+    host=preview.calternal.cloud
+    port=8443
+    origin="https://$host:$port"
+    probe=(curl -sS --noproxy '*' --resolve "$host:$port:$ip" --max-time 5)
+    [[ $("${probe[@]}" --output /dev/null --write-out '%{http_code} %{http_version} %{ssl_verify_result} %{remote_ip}' "$origin/host") == "200 1.1 0 $ip" ]]
+    headers=$("${probe[@]}" --fail --head "$origin/host")
+    if grep -qi '^Strict-Transport-Security:' <<<"$headers"; then
+        printf 'The preview sent HSTS.\n' >&2
+        exit 1
+    fi
+    [[ $(ss -Hln "sport = :$port" | awk '$1 == "tcp" { print $5 }') == "$ip:$port" ]]
+    logout=("${probe[@]}" --output /dev/null --write-out '%{http_code}'
+        --header 'Content-Type: application/json' --data '{}' "$origin/v1/auth/logout")
+    [[ $("${logout[@]}" --header "Origin: $origin") == 204 ]]
+    [[ $("${logout[@]}" --header 'Origin: https://foreign.invalid') == 403 ]]
+    cd "$checkout"
+    node --input-type=module - "$origin" "$ip" <<'JS'
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const [origin, ip] = process.argv.slice(2);
+const { hostname } = new URL(origin);
+const browser = await chromium.launch({
+  args: ["--no-proxy-server", `--host-resolver-rules=MAP ${hostname} ${ip}`],
+});
+try {
+  const page = await browser.newPage();
+  assert.equal((await page.goto(`${origin}/host`)).status(), 200);
+  const setup = page.getByRole("heading", { name: "Set up Calternal" });
+  const signIn = page.getByRole("button", { name: "Sign in with a passkey" });
+  await setup.or(signIn).waitFor();
+  assert.ok(await page.evaluate(() => isSecureContext));
+} finally {
+  await browser.close();
+}
+JS
+    printf 'PASS verified TLS, VPN bind, Chromium secure context and exact Origin at %s\n' "$origin"
+    exit
+fi
+if (( $# )); then
+    printf 'Usage: %s [--subscription]\n' "$0" >&2
+    exit 2
+fi
 source "$checkout/scripts/chat-preview-tls.sh"
 port=24320
 # Share the HTTPS deploy lock so the owner proxy cannot take over during smoke.

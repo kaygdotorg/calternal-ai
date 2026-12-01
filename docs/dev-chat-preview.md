@@ -1,6 +1,65 @@
 # Persistent Chat preview
 
-## HTTPS preview over the VPN
+## Subscription preview over the VPN
+
+Connect to the VPN and open
+[https://preview.calternal.cloud:8443/host](https://preview.calternal.cloud:8443/host).
+Read the new setup code privately on the dev VM at
+`~/Developer/lanes/chat-preview-sub/data/first-owner-code` and enroll a
+passkey for this origin. The update timer notices enrollment and restarts
+`calternal-chat-preview-sub.service` to activate the scoped sign-in.
+Approve the Claude Code harness in Chat before sending a prompt.
+
+The service has its own data and builds under
+`~/Developer/lanes/chat-preview-sub` and listens on loopback port 24321.
+The existing Caddy listener on the VPN IP `10.69.69.237:8443` serves the site
+with the certificate in `~/.config/calternal-preview-sub-tls`. Its Caddyfile
+imports `~/.config/calternal-preview-sites/*.caddy`. The preview site file
+is:
+
+```caddyfile
+https://preview.calternal.cloud:8443 {
+    bind 10.69.69.237
+    tls /home/claude/.config/calternal-preview-sub-tls/fullchain.pem /home/claude/.config/calternal-preview-sub-tls/key.pem
+    reverse_proxy 127.0.0.1:24321
+}
+```
+
+The profile path goes to the built-in scoped runner. The stored grant binds
+the profile to the account that used the first-owner setup code, its personal
+space and the Claude Code program. Each Claude Code child sets
+`DISABLE_TELEMETRY=1`, which disables usage metrics, feature-flag evaluation
+and session-quality surveys. Error reporting has a separate setting.
+[Anthropic's data usage documentation](https://code.claude.com/docs/en/data-usage#operational-telemetry)
+
+On the dev VM, run the script with no argument to deploy the current
+`origin/dev`, or pass a commit already present in its source checkout.
+
+```sh
+~/Developer/lanes/chat-preview-sub/update-preview.sh
+~/Developer/lanes/chat-preview-sub/update-preview.sh <commit>
+```
+
+`calternal-chat-preview-sub-update.timer` runs the same script and checks
+`origin/dev` every minute after each run. The script checks out the exact
+commit, builds under `~/bin/lock-shared nix develop`, and restarts the
+subscription preview against its persistent data. It retains the previous
+release and restores it if the new service fails its readiness check.
+A repeated update to the same commit skips the build. Use the timer service
+journal for update failures.
+
+To verify the live endpoint without enrolling a passkey, run this from
+the source checkout on the dev VM after installing the workspace dependencies.
+
+```sh
+~/bin/lock-shared nix develop -c scripts/smoke-dev-chat-preview-https.sh --subscription
+```
+
+The smoke checks the TLS chain and name, VPN-only bind, Chromium secure
+context, and exact Origin validation. The disposable browser suites
+exercise passkeys, Chat and run behavior with their own test data.
+
+## Earlier HTTPS preview over the VPN
 
 Connect to the VPN and open
 [https://chat-preview.calternal.cloud:8443/host](https://chat-preview.calternal.cloud:8443/host).

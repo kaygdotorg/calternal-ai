@@ -13,9 +13,19 @@ if [[ ${1:-} == --build-release && $# == 2 ]]; then
         exit 2
     fi
     tag="localhost/calternal-dev-chat-fake:$release_name"
+    build_flag=--build
+    run_image=CALTERNAL_RUN_IMAGE
+    if [[ ${PREVIEW_SUBSCRIPTION_RELEASE:-0} == 1 ]]; then
+        tag="localhost/calternal-chat-preview-sub-real:$release_name"
+        build_flag=--build-real
+        run_image=CALTERNAL_REAL_RUN_IMAGE
+    fi
     printf '%s\n' "$tag" >"$release/image.tag"
     cd "$checkout"
-    CALTERNAL_DEV_FAKE_IMAGE="$tag" "$checkout/scripts/dev-chat-host.sh" --build
+    CALTERNAL_DEV_FAKE_IMAGE="$tag" "$checkout/scripts/dev-chat-host.sh" "$build_flag"
+    if (( ${PREVIEW_SUBSCRIPTION_RELEASE:-0} )); then
+        git rev-parse HEAD >"$release/commit"
+    fi
     image_id=$(podman image inspect --format '{{.Id}}' "$tag")
     if [[ ! $image_id =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
         printf 'Podman did not report a full image ID.\n' >&2
@@ -26,8 +36,8 @@ if [[ ${1:-} == --build-release && $# == 2 ]]; then
     mkdir "$release/sdk"
     cp -R packages/plugin-sdk/dist packages/plugin-sdk/package.json "$release/sdk/"
     cp -R plugins-v2/{calternal-chat,calternal-chat-claude-code,calternal-reading-list,calternal-tasks} "$release/"
-    printf 'CALTERNAL_WORKER_BWRAP=%s\nCALTERNAL_WORKER_NODE=%s\nCALTERNAL_RUN_IMAGE=%s\n' \
-        "$(command -v bwrap)" "$(command -v node)" "$image_id" >"$release/runtime.env"
+    printf 'CALTERNAL_WORKER_BWRAP=%s\nCALTERNAL_WORKER_NODE=%s\n%s=%s\n' \
+        "$(command -v bwrap)" "$(command -v node)" "$run_image" "$image_id" >"$release/runtime.env"
     if [[ ${PREVIEW_HTTPS_RELEASE:-} == 1 ]]; then
         ln -s "$(command -v caddy)" "$release/caddy"
     fi
@@ -37,9 +47,19 @@ fi
 instance=chat-preview
 port=24317
 origin_args=
-export PREVIEW_HTTPS_RELEASE=0
+export PREVIEW_HTTPS_RELEASE=0 PREVIEW_SUBSCRIPTION_RELEASE=0
+subscription_env=
 case "${1:-}" in
     "") ;;
+    --subscription)
+        instance=chat-preview-sub
+        port=24321
+        preview_origin=https://preview.calternal.cloud:8443
+        origin_args=" --origin $preview_origin"
+        PREVIEW_SUBSCRIPTION_RELEASE=1
+        subscription_env="Environment=CALTERNAL_PREVIEW_SIGN_IN_FILE=%h/test-login/claude/.credentials.json"
+        shift
+        ;;
     --https)
         source "$checkout/scripts/chat-preview-tls.sh"
         instance=$preview_https_instance
@@ -50,7 +70,7 @@ case "${1:-}" in
         ;;
 esac
 if (( $# )); then
-    printf 'Usage: %s [--https]\n' "$0" >&2
+    printf 'Usage: %s [--https|--subscription]\n' "$0" >&2
     exit 2
 fi
 root="$HOME/Developer/lanes/$instance"
@@ -81,9 +101,13 @@ discard_release() {
     local directory=$1 tag
     if [[ -f $directory/image.tag ]]; then
         read -r tag <"$directory/image.tag"
-        if [[ ! $tag =~ ^localhost/calternal-dev-chat-fake:release\.[A-Za-z0-9]{8}$ ||
-              $tag != "localhost/calternal-dev-chat-fake:${directory##*/}" ]]; then
-            printf 'Invalid fake image tag in %s\n' "$directory" >&2
+        local repository=localhost/calternal-dev-chat-fake
+        if (( PREVIEW_SUBSCRIPTION_RELEASE )); then
+            repository=localhost/calternal-chat-preview-sub-real
+        fi
+        if [[ ! ${directory##*/} =~ ^release\.[A-Za-z0-9]{8}$ ||
+              $tag != "$repository:${directory##*/}" ]]; then
+            printf 'Invalid preview image tag in %s\n' "$directory" >&2
             return 1
         fi
         if podman image exists "$tag"; then
@@ -123,6 +147,7 @@ WorkingDirectory=$unit_root
 Environment=PATH=/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin
 Environment=CALTERNAL_WORKER_SDK=$unit_root/current/sdk
 EnvironmentFile=$unit_root/current/runtime.env
+$subscription_env
 ExecStart=$unit_root/current/calternal-host preview-serve $unit_root/data $unit_root/current/web $unit_root/current/calternal-chat $unit_root/current/calternal-chat-claude-code $unit_root/current/calternal-reading-list $unit_root/current/calternal-tasks $port$origin_args
 Restart=on-failure
 RestartSec=3
@@ -132,7 +157,10 @@ UMask=0077
 WantedBy=default.target
 UNIT
 if (( PREVIEW_HTTPS_RELEASE )); then
-    preview_caddyfile "$port" >"$release/Caddyfile"
+    {
+        preview_caddyfile "$port"
+        printf '\nimport "%s/.config/calternal-preview-sites/*.caddy"\n' "$HOME"
+    } >"$release/Caddyfile"
     cat >"$release/$proxy_unit" <<UNIT
 [Unit]
 Description=TLS proxy for the Calternal Chat development preview
@@ -200,7 +228,7 @@ if install_units && systemctl --user daemon-reload && publish "$release" &&
                     discard_release "$old"
                 fi
             done
-            if (( PREVIEW_HTTPS_RELEASE )); then
+            if (( PREVIEW_HTTPS_RELEASE || PREVIEW_SUBSCRIPTION_RELEASE )); then
                 printf 'Address %s/host\n' "$preview_origin"
             else
                 printf 'ssh -L %s:127.0.0.1:%s claude@calternal-dev-01-compute02\n' "$port" "$port"
