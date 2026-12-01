@@ -160,13 +160,26 @@ emit({
   subtype: "init",
   session_id: "22222222-2222-4222-8222-222222222222",
 });
-emit({
+const say = value => emit({
   type: "stream_event",
   event: {
     type: "content_block_delta",
-    delta: { type: "text_delta", text },
+    delta: { type: "text_delta", text: value },
   },
 });
+
+// A prompt that mentions "tools" also reports two tool steps, in the stream-json shape the real program uses:
+// a file read that returns output, then a command that fails. With "hold:" the command never returns.
+if (/\btools\b/.test(prompt)) {
+  const use = (id, name, input) => emit({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+  const result = (id, content, is_error) => emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } });
+  say("Checking the workspace.\n\n");
+  use("tool-read", "Read", { file_path: "/work/notes.md" });
+  result("tool-read", "alpha\nbeta\n", false);
+  use("tool-run", "Bash", { command: "npm test" });
+  if (!heldChild) result("tool-run", "one test failed", true);
+}
+say(text);
 
 if (heldChild) await new Promise(resolve => heldChild.once("exit", resolve));
 

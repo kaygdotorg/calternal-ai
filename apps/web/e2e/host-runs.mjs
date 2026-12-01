@@ -33,7 +33,7 @@ async function run(file, args, env = process.env) {
 const smokeTitle = "Deployed echo smoke";
 const renamedSmokeTitle = "Deployed echo after rename";
 const prompt = "Message from Chromium";
-const storedEcho = `[data-record-anchor] .body:text-is("Echo: ${prompt}")`;
+const storedEcho = `[data-record-anchor] [data-entry-text] p:text-is("Echo: ${prompt}")`;
 
 async function sendPreviewEcho(page) {
   await page.click('[data-canvas] button:has-text("New Chat")');
