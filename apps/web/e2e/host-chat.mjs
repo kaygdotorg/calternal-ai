@@ -7,7 +7,7 @@
  * - First-owner passkey enrollment, one-time recovery codes, ADR 0030 sign-out,
  *   and discoverable passkey sign-in;
  * - Cookie and HTTP/WebSocket origin guards;
- * - Installing `plugins-v2/calternal-chat` and a disposable harness slot filler;
+ * - Installing `plugins-v2/calternal-chat`, and approving the harness slot filler on the Owner's approval screen;
  * - Creating a chat, sending a message with a harness filler chosen via the
  *   composer slot picker, renaming via `operation.inputs`, and verifying menu
  *   items hidden/shown by server-evaluated `row.when`;
@@ -33,6 +33,7 @@ import { enterSetupCode, previewReady, previewUnit, service, startPreview } from
 import { approveHarness, slot } from "./host-run-log.mjs";
 import { HOST_EVENT_WAIT_MS, waitForHost } from "./host-test-waits.mjs";
 import { verifyReadingListAndTasks } from "./host-apps.mjs";
+import { verifyApproval } from "./host-approval.mjs";
 import { assertInsideCard, verifyChatElements } from "./host-elements.mjs";
 
 const WEB = fileURLToPath(new URL("../", import.meta.url));
@@ -217,7 +218,8 @@ async function fixture(directory, origin, setupCode) {
       }
     }
 
-    await approveHarness(a.page, session.space);
+    // The deployed preview approves the harness over the host calls; otherwise the approval screen does, below.
+    if (previewUnit) await approveHarness(a.page, session.space);
 
     // Confirm recovery codes and enter workspace
     await a.page.check('input[type="checkbox"]');
@@ -242,6 +244,11 @@ async function fixture(directory, origin, setupCode) {
     await a.page.fill('input[name="title"]', "Release prep");
     await a.page.click('button:has-text("Create Chat")');
     await a.page.waitForSelector('[data-open-title]:has-text("Release prep")');
+
+    if (!previewUnit) {
+      await verifyApproval(a.page, session.space, SHOT_DIR);
+      console.log("PASS 2: Owner approval screen: program, image and reach shown, Decline, expired review, Approve");
+    }
 
     // Verify r10 slot labels: composer "Message", harness picker "Ask an agent", filler "Claude Code"
     await a.page.waitForSelector('textarea[aria-label="Message"]');
