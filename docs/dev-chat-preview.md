@@ -2,41 +2,47 @@
 
 ## Subscription preview over the VPN
 
-Connect to the VPN and open
-[https://preview.calternal.cloud:8443/host](https://preview.calternal.cloud:8443/host).
-Read the new setup code privately on the dev VM at
-`~/Developer/lanes/chat-preview-sub/data/first-owner-code` and enroll a
-passkey for this origin. The update timer notices enrollment and restarts
-`calternal-chat-preview-sub.service` to activate the scoped sign-in.
-As the signed-in Owner, review the harness before sending a prompt.
-The preview exposes the [Owner approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations)
-through the host API. From the browser console on the preview page, run:
+### Enroll and approve Claude Code
 
-```js
-const { session } = await (await fetch("/v1/auth/status")).json();
-const plugin = "calternal-chat-claude-code";
-const call = async (name, input) => {
-  const response = await fetch(`/v1/spaces/${session.space}/call`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ call: name, input }),
-  });
-  if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
-  return (await response.json()).result;
-};
-const review = await call("s.plugins.inspect", { plugin });
-review.requested;
-```
+1. Connect to the VPN and open [the preview](https://preview.calternal.cloud:8443/host).
+2. On the dev VM, privately open
+   `~/Developer/lanes/chat-preview-sub/data/first-owner-code`. Enter the code
+   on the setup screen, create a passkey, and save your recovery codes.
+3. Wait up to a minute for the preview to restart and activate the scoped
+   sign-in. Reload the page. If prompted, sign in with your passkey.
+4. Open the browser's developer tools and select **Console**. Copy the whole
+   block below into the console and press Enter to display the requested
+   authority.
 
-Review the requested Claude Code program and runner image. If you approve
-that scope, apply the review in the same console:
+   ```js
+   const { session } = await (await fetch("/v1/auth/status")).json();
+   const plugin = "calternal-chat-claude-code";
+   const call = async (name, input) => {
+     const response = await fetch(`/v1/spaces/${session.space}/call`, {
+       method: "POST",
+       headers: { "Content-Type": "application/json" },
+       body: JSON.stringify({ call: name, input }),
+     });
+     if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
+     return (await response.json()).result;
+   };
+   const review = await call("s.plugins.inspect", { plugin });
+   review.requested;
+   ```
 
-```js
-await call("s.plugins.apply", { plugin, approval: review.approval });
-location.reload();
-```
+5. Expand the displayed result. Check that it requests one Claude Code program,
+   a runner image ID and an empty list of server-worker destinations. If
+   you approve that scope, copy this block into the same console and press Enter.
 
-Choose **Claude Code** under **Ask an agent** in a chat.
+   ```js
+   await call("s.plugins.apply", { plugin, approval: review.approval });
+   location.reload();
+   ```
+
+6. After the page reloads, open a chat, choose **Claude Code** under
+   **Ask an agent**, and send a message.
+
+### Deployment and updates
 
 The service has its own data and builds under
 `~/Developer/lanes/chat-preview-sub` and listens on loopback port 24321.

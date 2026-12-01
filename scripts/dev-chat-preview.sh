@@ -57,7 +57,9 @@ case "${1:-}" in
         preview_origin=https://preview.calternal.cloud:8443
         origin_args=" --origin $preview_origin"
         PREVIEW_SUBSCRIPTION_RELEASE=1
-        subscription_env="Environment=CALTERNAL_PREVIEW_SIGN_IN_FILE=%h/test-login/claude/.credentials.json"
+        subscription_env='Environment=CALTERNAL_RUN_SIGN_IN_PROGRAM=calternal-chat-claude-code.calternal-provider-claude-code
+Environment=CALTERNAL_RUN_SIGN_IN_FILE=%h/test-login/claude/.credentials.json
+Environment=CALTERNAL_RUN_SIGN_IN_HOME_FILE=.claude/.credentials.json'
         shift
         ;;
     --https)

@@ -171,53 +171,33 @@ async fn attach_runs(
     ]
     .map(std::env::var_os);
     let (image, sign_in) = match (real_image, account, space, program, credential, home_file) {
-        (Some(image), None, None, None, None, None) if preview_auth.is_some() => {
-            let auth = preview_auth.expect("checked preview auth");
+        (Some(image), account, space, Some(program), Some(credential), Some(home_file)) => {
             let image = image
                 .into_string()
                 .map_err(|_| "Invalid real run image ID.")?;
             if !full_image_id(&image) {
                 return Err("Real run images must use a full local image ID.".into());
             }
-            let credential = std::env::var_os("CALTERNAL_PREVIEW_SIGN_IN_FILE")
-                .ok_or("Configure the preview sign-in file.")?;
-            let Some((account, space)) = auth.first_owner_personal_space().await? else {
-                host.start_maintenance();
-                return Ok((host, None));
+            let (account, space) = match (account, space, preview_auth) {
+                (Some(account), Some(space), _) => (
+                    account
+                        .to_str()
+                        .ok_or("Invalid run sign-in account.")?
+                        .parse()?,
+                    space
+                        .to_str()
+                        .ok_or("Invalid run sign-in space.")?
+                        .parse()?,
+                ),
+                (None, None, Some(auth)) => {
+                    let Some(scope) = auth.first_owner_personal_space().await? else {
+                        host.start_maintenance();
+                        return Ok((host, None));
+                    };
+                    scope
+                }
+                _ => return Err("Configure both run sign-in account and space.".into()),
             };
-            (
-                image,
-                Some((
-                    account,
-                    space,
-                    "calternal-chat-claude-code.calternal-provider-claude-code".into(),
-                    PathBuf::from(credential),
-                    ".claude/.credentials.json".into(),
-                )),
-            )
-        }
-        (
-            Some(image),
-            Some(account),
-            Some(space),
-            Some(program),
-            Some(credential),
-            Some(home_file),
-        ) => {
-            let image = image
-                .into_string()
-                .map_err(|_| "Invalid real run image ID.")?;
-            if !full_image_id(&image) {
-                return Err("Real run images must use a full local image ID.".into());
-            }
-            let account = account
-                .to_str()
-                .ok_or("Invalid run sign-in account.")?
-                .parse()?;
-            let space = space
-                .to_str()
-                .ok_or("Invalid run sign-in space.")?
-                .parse()?;
             let program = program
                 .into_string()
                 .map_err(|_| "Invalid run sign-in program.")?;
@@ -244,7 +224,7 @@ async fn attach_runs(
         },
         _ => {
             return Err(
-                "Configure the real run image ID and all five run sign-in settings.".into(),
+                "Configure the real run image ID, program, sign-in file and run-home credential path.".into(),
             );
         }
     };
