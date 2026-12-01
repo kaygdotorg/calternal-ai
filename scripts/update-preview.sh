@@ -40,7 +40,6 @@ if [[ -f $root/current/commit && $(<"$root/current/commit") == "$commit" ]]; the
 fi
 
 git switch --quiet --detach "$commit"
-export CARGO_TARGET_DIR="$root/target"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 scripts/dev-chat-preview.sh --subscription
 

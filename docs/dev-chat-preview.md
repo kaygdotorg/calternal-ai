@@ -8,7 +8,35 @@ Read the new setup code privately on the dev VM at
 `~/Developer/lanes/chat-preview-sub/data/first-owner-code` and enroll a
 passkey for this origin. The update timer notices enrollment and restarts
 `calternal-chat-preview-sub.service` to activate the scoped sign-in.
-Approve the Claude Code harness in Chat before sending a prompt.
+As the signed-in Owner, review the harness before sending a prompt.
+The preview exposes the [Owner approval calls](../crates/host/README.md#owner-approval-for-programs-and-outbound-destinations)
+through the host API. From the browser console on the preview page, run:
+
+```js
+const { session } = await (await fetch("/v1/auth/status")).json();
+const plugin = "calternal-chat-claude-code";
+const call = async (name, input) => {
+  const response = await fetch(`/v1/spaces/${session.space}/call`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ call: name, input }),
+  });
+  if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
+  return (await response.json()).result;
+};
+const review = await call("s.plugins.inspect", { plugin });
+review.requested;
+```
+
+Review the requested Claude Code program and runner image. If you approve
+that scope, apply the review in the same console:
+
+```js
+await call("s.plugins.apply", { plugin, approval: review.approval });
+location.reload();
+```
+
+Choose **Claude Code** under **Ask an agent** in a chat.
 
 The service has its own data and builds under
 `~/Developer/lanes/chat-preview-sub` and listens on loopback port 24321.
@@ -200,8 +228,8 @@ package downloads and Claude Code sign-in refresh for both image variants.
 The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
 the checked sign-in file from the read-only seed mount into a private,
 writable file under `$HOME/.claude`. The host keeps a descriptor for the
-bounded tmpfs. The smoke configures `.claude/.credentials.json` through
-`CALTERNAL_RUN_SIGN_IN_HOME_FILE`. After exit, Stop or orderly host shutdown,
+bounded tmpfs. The preview uses `.claude/.credentials.json` as its run-home
+credential path. After exit, Stop or orderly host shutdown,
 the host reads only that configured file after terminating the process family. A changed,
 bounded JSON credential is atomically saved to the operator file with private
 permissions. The home and other files disappear at container removal.
