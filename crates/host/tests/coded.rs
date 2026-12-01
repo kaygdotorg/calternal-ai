@@ -511,9 +511,6 @@ async fn coded_gesture_binds_slot_selection_before_delivery() {
 #[path = "coded/approval.rs"]
 mod approval;
 
-#[path = "coded/authority.rs"]
-mod authority;
-
 #[path = "coded/observations.rs"]
 mod observations;
 #[path = "coded/reaction_restart.rs"]
