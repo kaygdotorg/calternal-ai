@@ -135,5 +135,5 @@
   .qx { color: var(--ink-2); font-size: var(--text-label); line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .cerr { margin: 0 var(--s-3) var(--s-3); color: var(--danger); font-size: var(--text-label); }
   @media (max-width: 719px) { .lbl { display: none; } .ask-b { padding: 0; width: 34px; } .compose { margin: 0 var(--s-4) var(--chat-foot, var(--s-4)); } }
-  @media (hover: none) { .ask-b, .send { min-width: 44px; min-height: 44px; } .x { width: 44px; height: 44px; } textarea { min-height: 44px; height: 44px; padding-block: var(--s-5); } }
+  @media (hover: none) { .ask-b, .send { min-width: 44px; min-height: 44px; } .x { width: 44px; height: 44px; } textarea { min-height: 44px; } }
 </style>

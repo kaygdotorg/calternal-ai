@@ -3,7 +3,7 @@
   // the accent tint, others at the start; an agent's carries its provider's mark and who asked. Inside the bubble: the quoted passage (a straight square-ended bar), the content (`children`), and the line at the end with
   // "edited", the state ("Sending…", "Replying…") and the time. `queued` draws an entry still being sent outlined, not faded, so its text keeps its contrast. `fresh` plays the arrival (a short rise over `--dur-base`); an
   // entry that was already there, or one that takes the place of the streamed one, arrives with no motion. `actions` gives the entry a menu: the button beside it, a right click, the menu key, and a hold on a touch screen
-  // (the list arms the press). Other attributes go to the article.
+  // (the list arms the press; the hold takes the place of text selection there, so the menu should offer Copy). Other attributes go to the article.
   import type { Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
   import Icon from "../components/Icon.svelte";
@@ -47,16 +47,22 @@
   const name = $derived([author.name, time, author.askedBy ? `asked by ${author.askedBy}` : "", status].filter(Boolean).join(", "));
   const has = $derived(!!actions && actions.items().length > 0);
   let menu = $state(false), more = $state<HTMLElement | null>(null);
-  /** Arms the press on the bubble only while the entry has something to offer. */
+  /** Arms the press on the bubble only while the entry has something to offer. A right click on a link, or on words already selected, keeps the browser's own menu. */
   function pressable(node: HTMLElement, bag: (() => PressBag) | null) {
     let held = bag ? pressRow(node, bag) : null;
+    // Read before the click can select a word by itself, as it does on a Mac.
+    let selected = false;
+    const before = (e: PointerEvent) => { if (e.button === 2) selected = !getSelection()?.isCollapsed; };
+    const own = (e: MouseEvent) => { if (selected || (e.target as Element).closest("a")) e.stopPropagation(); selected = false; };
+    node.addEventListener("pointerdown", before);
+    node.addEventListener("contextmenu", own);
     return {
       update(next: (() => PressBag) | null) {
         if (next && held) held.update(next);
         else if (next) held = pressRow(node, next);
         else if (held) { held.destroy(); held = null; node.removeAttribute("data-press"); }
       },
-      destroy() { held?.destroy(); },
+      destroy() { held?.destroy(); node.removeEventListener("pointerdown", before); node.removeEventListener("contextmenu", own); },
     };
   }
   const bag = $derived(has ? () => ({ label: "Message actions", items: actions!.items, onpick: actions!.onpick }) : null);
@@ -115,8 +121,8 @@
   button.qt { transition: scale var(--dur-fast) var(--ease-out); } button.qt:active { scale: var(--press-scale); }
   .qa { font-weight: var(--strong-weight); font-size: var(--text-label); color: var(--ink); line-height: 1.25; }
   .qx { color: var(--ink-2); font-size: var(--text-label); line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  /* the last line sits close under the content and at the end of the bubble; a bubble is never narrower than it */
-  .meta { align-self: flex-end; display: inline-flex; align-items: baseline; gap: var(--s-3); margin-top: calc(var(--s-1) - var(--s-3) - 1px); color: var(--ink-2); font-size: var(--text-label); line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* the last line sits close under the content, at the end of the bubble: from the content to the bubble's edge is `--s-6` plus `--s-2` whatever the type size. It is in the flow, so a bubble is never narrower than it */
+  .meta { align-self: flex-end; display: inline-flex; align-items: baseline; gap: var(--s-3); margin-top: calc(var(--s-6) - var(--s-3) - 1.25em); color: var(--ink-2); font-size: var(--text-label); line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ed, .sd { font-style: italic; }
   .more { position: absolute; top: 50%; translate: 0 -50%; inset-inline-start: calc(100% + var(--s-2)); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--ink-2); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
   .e.own .more { inset-inline-start: auto; inset-inline-end: calc(100% + var(--s-2)); }
@@ -126,5 +132,4 @@
   @media (hover: hover) and (pointer: fine) { .more:hover { background: var(--hover); color: var(--ink); } }
   /* on a touch screen the menu opens from a hold on the bubble */
   @media (hover: none) { .more { display: none; } }
-  @media (max-width: 719px) { .e { max-width: 88%; } }
 </style>

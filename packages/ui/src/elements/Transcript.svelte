@@ -69,7 +69,10 @@
   </div>
   <div class="jumps">
     {@render jumps?.()}
-    <JumpButton shown={!atEnd} label={unseen > 0 ? `Jump to the latest, ${unseen} new` : "Jump to the latest"} count={unseen} onclick={() => toEnd(true)}><Icon name="down" inline /></JumpButton>
+    <!-- the row folds away with the button, so the buttons above it come down to the corner -->
+    <div class="latest" class:away={atEnd}>
+      <JumpButton shown={!atEnd} label={unseen > 0 ? `Jump to the latest, ${unseen} new` : "Jump to the latest"} count={unseen} onclick={() => toEnd(true)}><Icon name="down" inline /></JumpButton>
+    </div>
   </div>
 </div>
 
@@ -78,6 +81,8 @@
   /* the padding at the end keeps the last entry clear of the jump button (36), its offset and the count badge that overhangs its top */
   .tr { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; padding: 0 var(--chat-pad, var(--s-6)) var(--chat-end, calc(36px + var(--s-3) + 12px)); scroll-padding-block: var(--s-6); }
   .in { flex: 1 0 auto; display: flex; flex-direction: column; }
-  .jumps { position: absolute; right: var(--chat-pad, var(--s-6)); bottom: var(--s-3); display: grid; gap: var(--s-3); justify-items: end; pointer-events: none; }
+  .jumps { position: absolute; right: var(--chat-pad, var(--s-6)); bottom: var(--s-3); display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); pointer-events: none; }
   .jumps > :global(*) { pointer-events: auto; }
+  .latest { display: grid; grid-template-rows: 36px; transition: grid-template-rows var(--dur-base) var(--ease-out), margin-top var(--dur-base) var(--ease-out); }
+  .latest.away { grid-template-rows: 0px; margin-top: calc(var(--s-3) * -1); pointer-events: none; }
 </style>

@@ -43,7 +43,7 @@
       {:else if r.kind === "unread"}<div class="un" data-unread role="separator"><span>{r.n} unread messages</span></div>
       {:else}
         {@const g = group(i)}
-        <Entry author={{ kind: r.agent ? "agent" : "person", name: r.who, icon: r.agent, askedBy: r.asked }} own={r.own} first={g.first} last={g.last} time={r.t} edited={r.edited} queued={r.sending} state={r.sending ? "Sending…" : ""} quote={r.quote} data-msg={r.id}>
+        <Entry author={{ kind: r.agent ? "agent" : "person", name: r.who, icon: r.agent, askedBy: r.asked }} own={r.own} first={g.first} last={g.last} time={r.t} edited={r.edited} queued={r.sending} state={r.sending ? "Sending…" : ""} quote={r.quote && { author: r.quote.who, text: r.quote.text }} data-msg={r.id}>
           {#if body(r)}<MessageText text={body(r)} mentions={r.mention ? ["Ada"] : []} />{/if}
           {#if r.file}<div class="att" role="group" aria-label={r.file}><Icon name="paperclip" inline /><span>{r.file}</span></div>{/if}
         </Entry>
