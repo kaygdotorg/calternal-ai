@@ -76,6 +76,12 @@ describe("conversationLines", () => {
     expect(second.source === "record" && second.quote).toEqual({ anchor: "a", author: "Ada", text: "first" });
   });
 
+  it("quotes the words without their marks", () => {
+    const lines = conversationLines(input({ records: [mine("a", 0, "Run `npm test`, **now**:\n\n```sh\nnpm test\n```"), mine("b", 1, "ok", { quote: "a" })] }));
+    const second = entries(lines)[1]!;
+    expect(second.source === "record" && second.quote?.text).toBe("Run npm test, now: npm test");
+  });
+
   it("shows a waiting send until its record arrives, which keeps its key", () => {
     const wait = pending("send-1", "hello", null);
     const before = entries(conversationLines(input({ pending: [wait] })));

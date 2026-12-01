@@ -3,9 +3,10 @@
    * The conversation of a records item, drawn with the app's elements from `s.declarations` alone: day chips, entries grouped by author, quotes, waiting sends, the live agent reply with its tool steps, outside
    * changes (no words, no Quote), the jump to the latest with what arrived meanwhile, read-position updates and the composer. Lines are built in `conversation.ts`; the caller keys this component by item.
    */
-  import { DateChip, Entry, MessageText, Transcript, type MenuItem, type ReplyPart } from "@calternal/ui";
+  import { untrack } from "svelte";
+  import { DateChip, Entry, MessageText, toast, Transcript, type MenuItem, type ReplyPart } from "@calternal/ui";
   import { conversationLines, type Line } from "./conversation";
-  import { canQuoteRecord, formatClock, isOutsideRecord, type ResolvedComposer, type ResolvedPickerSlot } from "./format";
+  import { canQuoteRecord, formatClock, isOutsideRecord, plainExcerpt, type ResolvedComposer, type ResolvedPickerSlot } from "./format";
   import HostComposer, { type ComposerQuote } from "./HostComposer.svelte";
   import HostReply from "./HostReply.svelte";
   import type { ItemRunState, PendingSend } from "./hostRuns";
@@ -67,7 +68,12 @@
   const canRemove = $derived("remove record" in kind.operations);
   const active = $derived(!!run && !run.replied && runIsActive(run.status));
 
-  const lines = $derived(conversationLines({ records: records ?? [], pending, run, replyParts, entryKeys, viewer, plugins }));
+  // A streamed word changes only the live entry: the lines are built again when the run's place in them changes, never for each word. The live entry reads `run` itself.
+  const runPlace = $derived(run ? `${run.key} ${run.id} ${run.replied ?? false}` : "");
+  const lines = $derived.by(() => {
+    void runPlace;
+    return conversationLines({ records: records ?? [], pending, run: untrack(() => run), replyParts, entryKeys, viewer, plugins });
+  });
 
   // What was there when the conversation was first drawn arrives with no motion.
   let baseline: Set<string> | null = null;
@@ -107,6 +113,7 @@
     const mine = !isOutsideRecord(r) && (r.writer ? r.writer.type === "person" && r.writer.account === viewer.account : !r.run && r.author === viewer.account);
     const items: MenuItem[] = [];
     if (canQuoteRecord(r, canQuote)) items.push({ id: "quote", label: "Quote", icon: "quote" });
+    if (!isOutsideRecord(r) && r.body) items.push({ id: "copy", label: "Copy", icon: "copy" });
     if (canEdit && mine) items.push({ id: "edit", label: "Edit", icon: "edit" });
     if (canRemove && mine) items.push({ id: "remove", label: "Remove", icon: "trash", danger: true });
     if (!items.length) return undefined;
@@ -115,7 +122,12 @@
       onpick: (id) => {
         if (id === "quote" && canQuoteRecord(r, canQuote) && r.body !== null) {
           const author = lines.find((l) => l.t === "entry" && l.source === "record" && l.record.anchor === r.anchor);
-          quoting = { anchor: r.anchor, author: author?.t === "entry" ? author.author.name : "", excerpt: r.body };
+          quoting = { anchor: r.anchor, author: author?.t === "entry" ? author.author.name : "", excerpt: plainExcerpt(r.body) };
+        } else if (id === "copy" && r.body !== null) {
+          void navigator.clipboard.writeText(r.body).then(
+            () => toast("Copied"),
+            () => toast("Could not copy"),
+          );
         } else if (id === "edit") oneditrecord(r);
         else if (id === "remove") onremoverecord(r);
       },
@@ -141,10 +153,9 @@
     return () => document.removeEventListener("visibilitychange", seen);
   });
 
-  /** The state said beside an entry's time. */
+  /** The state said beside the time of a stored or a waiting entry. */
   function stateOf(l: Extract<Line, { t: "entry" }>): string {
-    if (l.source === "pending") return l.pending.accepted ? "" : "Sending…";
-    return l.source === "run" ? RUN_STATE[l.run.status] : "";
+    return l.source === "pending" && !l.pending.accepted ? "Sending…" : "";
   }
 </script>
 
@@ -158,7 +169,7 @@
         <DateChip text={l.text} />
       {:else}
         {@const record = l.source === "record" ? l.record : null}
-        {@const liveRun = l.source === "run" ? l.run : null}
+        {@const liveRun = l.source === "run" ? (run ?? l.run) : null}
         {@const quote = l.source === "run" ? undefined : l.quote}
         <Entry
           author={l.author}
@@ -167,7 +178,7 @@
           last={l.last}
           time={l.source === "run" ? "" : formatClock(l.at)}
           edited={record?.edited ?? false}
-          state={stateOf(l)}
+          state={liveRun ? RUN_STATE[liveRun.status] : stateOf(l)}
           queued={l.source === "pending" && !l.pending.accepted}
           fresh={fresh(l.key)}
           {quote}
@@ -182,14 +193,16 @@
         >
           {#if l.source === "pending"}
             <MessageText text={l.pending.text} />
-          {:else if l.source === "run"}
-            <HostReply parts={l.run.parts} run={l.run} onretry={onretryrun} ondismiss={ondismissrun} />
-          {:else if l.record.body === null}
-            <p class="outside">Outside change (unverified)</p>
-          {:else if l.parts}
-            <HostReply parts={l.parts} />
-          {:else}
-            <MessageText text={l.record.body} />
+          {:else if liveRun}
+            <HostReply parts={liveRun.parts} run={liveRun} onretry={onretryrun} ondismiss={ondismissrun} />
+          {:else if l.source === "record"}
+            {#if l.record.body === null}
+              <p class="outside">Outside change (unverified)</p>
+            {:else if l.parts}
+              <HostReply parts={l.parts} />
+            {:else}
+              <MessageText text={l.record.body} />
+            {/if}
           {/if}
         </Entry>
       {/if}

@@ -4,6 +4,7 @@
  * form/action derivation from `s.declarations`.
  * Contains zero hardcoded knowledge of any specific plugin, kind, or field name.
  */
+import { parse, type Inline } from "@calternal/ui";
 import type {
   CollectionDecl,
   FieldDecl,
@@ -73,6 +74,16 @@ export function dayLabel(at: string | number | null | undefined): string {
   if (Number.isNaN(d.getTime())) return "";
   const year = d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
   return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+
+/** A message's words without their Markdown marks, on one run of text, for a quote. */
+export function plainExcerpt(body: string): string {
+  const words = (runs: Inline[]) => runs.map((r) => r.v).join("");
+  return parse(body)
+    .map((b) => (b.t === "ul" || b.t === "ol" ? b.v.map(words).join(" ") : b.t === "code" ? b.v : b.t === "img" ? b.alt : words(b.v)))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /** Read a field value from a row's `fields`, `computed`, or `state`. */

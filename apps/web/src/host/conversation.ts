@@ -3,7 +3,7 @@
  * Nothing here names a plugin, a kind or a field beyond what the composer's checked bindings give.
  */
 import type { EntryAuthor, QuoteData, ReplyPart } from "@calternal/ui";
-import { dayKey, dayLabel, isOutsideRecord } from "./format";
+import { dayKey, dayLabel, isOutsideRecord, plainExcerpt } from "./format";
 import type { ItemRunState, PendingSend } from "./hostRuns";
 import { replyText } from "./runs";
 import type { PluginDecl, RecordData } from "./types";
@@ -95,7 +95,7 @@ export function conversationLines(input: ConversationInput): Line[] {
   const quoteOf = (anchor: unknown): (QuoteData & { anchor: string }) | undefined => {
     const q = typeof anchor === "string" ? byAnchor.get(anchor) : undefined;
     if (!q || isOutsideRecord(q)) return undefined;
-    return { anchor: q.anchor, author: recordAuthor(q, plugins).author.name, text: q.body };
+    return { anchor: q.anchor, author: recordAuthor(q, plugins).author.name, text: plainExcerpt(q.body) };
   };
 
   type Draft = Extract<Line, { t: "entry" }> & { group: string };
