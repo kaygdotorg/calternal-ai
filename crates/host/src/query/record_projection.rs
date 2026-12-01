@@ -81,6 +81,9 @@ impl<'a> Projection<'a> {
         let mut local = BTreeMap::new();
         for view in &mut views {
             budget.json("writer", &view["writer"])?;
+            if let Some(tools) = view.get("tools") {
+                budget.json("tools", tools)?;
+            }
             let anchor = view["anchor"].as_str().unwrap_or_default().to_owned();
             if view["writer"]["type"] == "outside" {
                 let identity = format!("{}:{anchor}", row.head.id);

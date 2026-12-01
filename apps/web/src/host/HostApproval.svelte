@@ -104,6 +104,12 @@
               The plugin's code on the server sends data nowhere.
             {/if}
           </li>
+          <li>Reads in the session: {review.requested.reads.join(", ") || "none"}.</li>
+          <li>Writes in the session: {review.requested.writes.join(", ") || "none"}.</li>
+          {#if review.requested.calls.length}
+            <li>Can also call: {review.requested.calls.join(", ")}.</li>
+          {/if}
+          <li>Fills: {review.requested.slots.join(", ") || "no slots"}.</li>
         </ul>
       </section>
       <p class="was">

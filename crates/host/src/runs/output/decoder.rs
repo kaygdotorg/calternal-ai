@@ -1,5 +1,8 @@
 //! Bounded decoding of the adapter's newline-delimited stdout.
 
+use super::tools::Steps;
+use crate::records::ToolStep;
+use calternal_core::ProviderEventKind;
 use calternal_types::MAX_FRAME_BYTES;
 use serde::Deserialize;
 use serde_json::Value;
@@ -7,20 +10,7 @@ use serde_json::Value;
 #[derive(Deserialize)]
 struct Frame {
     host_call: Option<Callback>,
-    event: Option<AdapterEvent>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum AdapterEvent {
-    TextDelta {
-        text: String,
-    },
-    Done {
-        outcome: String,
-    },
-    #[serde(other)]
-    Other,
+    event: Option<ProviderEventKind>,
 }
 
 #[derive(Deserialize)]
@@ -32,7 +22,11 @@ pub(super) struct Callback {
 
 pub(super) enum Action {
     Callback(Callback),
-    Reply { turn: u64, text: String },
+    Reply {
+        turn: u64,
+        text: String,
+        steps: Vec<ToolStep>,
+    },
 }
 
 #[derive(Default)]
@@ -40,6 +34,8 @@ pub(super) struct Decoder {
     pending: Vec<u8>,
     discarding: bool,
     reply: String,
+    text_units: usize,
+    steps: Steps,
     overflow: bool,
     turn: u64,
     callback: u64,
@@ -98,25 +94,30 @@ impl Decoder {
             return;
         }
         match frame.event {
-            Some(AdapterEvent::TextDelta { text }) => {
+            Some(ProviderEventKind::TextDelta { text }) => {
                 if self.reply.len().saturating_add(text.len()) <= MAX_FRAME_BYTES {
+                    self.text_units += text.encode_utf16().count();
                     self.reply.push_str(&text);
                 } else {
                     self.overflow = true;
                 }
             }
-            Some(AdapterEvent::Done { outcome }) => {
+            Some(ProviderEventKind::Done { outcome }) => {
                 self.turn += 1;
+                let steps = self.steps.finish();
                 if outcome == "done" && !self.overflow && !self.reply.trim().is_empty() {
                     actions.push(Action::Reply {
                         turn: self.turn,
                         text: std::mem::take(&mut self.reply),
+                        steps,
                     });
                 }
                 self.reply.clear();
+                self.text_units = 0;
                 self.overflow = false;
             }
-            _ => {}
+            Some(event) => self.steps.observe(event, self.text_units),
+            None => {}
         }
     }
 }
@@ -124,6 +125,43 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_keep_their_position_result_and_size_and_reset_at_turn_end() {
+        let mut decoder = Decoder::new(true);
+        let actions = decoder.feed(concat!(
+            "{\"event\":{\"type\":\"text_delta\",\"text\":\"😀\"}}\n",
+            "{\"event\":{\"type\":\"tool_started\",\"id\":\"one\",\"name\":\"Read\",\"summary\":\"Read item\"}}\n",
+            "{\"event\":{\"type\":\"tool_output\",\"id\":\"one\",\"name\":\"Read\",\"summary\":\"Read item\",\"bytes\":11}}\n",
+            "{\"event\":{\"type\":\"text_delta\",\"text\":\"Answer\"}}\n",
+            "{\"event\":{\"type\":\"tool_finished\",\"id\":\"one\",\"name\":\"Read\",\"summary\":\"Read item\",\"failed\":true,\"detail\":\"Read failed\"}}\n",
+            "{\"event\":{\"type\":\"done\",\"outcome\":\"done\"}}\n",
+            "{\"event\":{\"type\":\"text_delta\",\"text\":\"Next\"}}\n",
+            "{\"event\":{\"type\":\"done\",\"outcome\":\"done\"}}\n",
+        ).as_bytes());
+        let [
+            Action::Reply {
+                text,
+                steps,
+                turn: 1,
+            },
+            Action::Reply {
+                steps: next,
+                turn: 2,
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("expected two replies");
+        };
+        assert_eq!(text, "😀Answer");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].at, 2);
+        assert_eq!(steps[0].bytes, Some(11));
+        assert_eq!(steps[0].state, crate::records::ToolState::Failed);
+        assert_eq!(steps[0].result, "Read failed");
+        assert!(next.is_empty());
+    }
 
     #[test]
     fn oversized_adapter_line_is_discarded_until_its_delimiter() {

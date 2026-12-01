@@ -9,7 +9,7 @@
    * Zero custom shell markup or CSS; zero hardcoded plugin, kind, or field names.
    */
   import { onDestroy, onMount, untrack } from "svelte";
-  import { applyScheme, currentScheme, Grip, toast, Toasts, type MenuItem, type ReplyPart } from "@calternal/ui";
+  import { applyScheme, currentScheme, Grip, toast, Toasts, type MenuItem } from "@calternal/ui";
   import {
     AppStrip,
     Canvas,
@@ -99,7 +99,6 @@
   let runsByItem = $state<Record<string, ItemRunState>>({});
   let pendingSends = $state<PendingSend[]>([]);
   let entryKeys = $state<Record<string, string>>({});
-  let replyParts = $state<Record<string, ReplyPart[]>>({});
   let sheet = $state<SheetConfig | null>(null);
 
   const collectionRows = $derived<Record<string, RowData[]>>(
@@ -151,8 +150,6 @@
     setPending: (next) => (pendingSends = next),
     getEntryKeys: () => entryKeys,
     setEntryKeys: (next) => (entryKeys = next),
-    getReplyParts: () => replyParts,
-    setReplyParts: (next) => (replyParts = next),
     getRecords: (itemId) => recordsByItem[itemId] ?? [],
   });
 
@@ -526,7 +523,6 @@
               {runsByItem}
               {pendingSends}
               {entryKeys}
-              {replyParts}
               reviews={approvals.waiting}
               onreview={approvals.show}
               findCollection={lookupCollection}

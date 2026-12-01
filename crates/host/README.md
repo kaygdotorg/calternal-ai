@@ -105,7 +105,8 @@ Bubblewrap and Node come from the pinned dev shell. Set
 ## Owner approval for programs and outbound destinations
 
 Supply trusted local bundle directories, named by plugin ID, after the
-address in the serve command. The Owner's session can use these host calls.
+address in the serve command. These calls require the space Owner's current
+`plugins.manage` grant. Delegated callers cannot use them.
 The web client's approval screen uses them for a harness: a chat offers the
 review under **Ask an agent** (`apps/web/src/host/HostApproval.svelte`).
 
@@ -113,7 +114,11 @@ review under **Ask an agent** (`apps/web/src/host/HostApproval.svelte`).
   each is installed.
 - `s.plugins.inspect` with `{"plugin":"<id>"}` returns the name, version,
   description, source, and the current and requested program bindings,
-  server-worker destinations and runner image ID. Show the bundle fingerprint change when
+  server-worker destinations and runner image ID. The authority also includes
+  `reads` (qualified kinds), `writes` (direct append and reply operations),
+  `calls` (other callable operations), and `slots` (qualified places filled).
+  These are derived from the checked bundle and are subject to the run's
+  session scope. Show the bundle fingerprint change when
   executable bytes change under the same binding. `current` is null for a new install.
   Show the requested authority and wait for the Owner to approve it.
 - `s.plugins.apply` with `{"plugin":"<id>","approval":"<value from inspect>"}`
@@ -153,7 +158,18 @@ replies that the host could not confirm. A zero stored count means the
 browser has no confirmed reply. Leave the active run state on any terminal
 frame. The summary is also present when reconnecting at its final offset.
 After a host restart, a repeated start request returns the original run ID
-with status `stopped`. The host retains the terminal result after restart. Earlier stream chunks are ephemeral.
+with status `stopped`. The host retains the terminal result after restart.
+Earlier stream chunks are ephemeral.
+
+A finished reply stores its tool steps in the same authenticated Markdown
+record. An item read or live record delivers each step's name, summary, result
+and output byte count when reported, along with its UI state and UTF-16 text
+offset. A reply retains the first 32 steps that fit, with at most 4 KiB encoded
+per step and 32 KiB of Markdown metadata per reply. The step limits keep
+descriptions short and the reply limit bounds the growth of transcript files
+and record frames. Result text is the adapter's bounded description, capped
+at 512 UTF-8 bytes. The raw tool output is never included. The metadata stays
+with the record through edits and is removed with it.
 
 ## Disposable Chat preview
 

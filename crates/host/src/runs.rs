@@ -1,6 +1,7 @@
 //! Lifecycle and authority for session-scoped harness programs.
 mod log;
 mod output;
+pub(crate) use output::ReplyCommit;
 pub(crate) mod recovery;
 mod send;
 mod start;

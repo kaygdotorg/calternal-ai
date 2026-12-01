@@ -1,9 +1,10 @@
 //! Translate installed harness output to calls while preserving the run grant.
 mod decoder;
+mod tools;
 
 use self::decoder::{Action, Decoder};
 use super::{Run, RunScopeGrant, log::Replies};
-use crate::{Call, Host, internal, worker_calls::Chain};
+use crate::{Call, Host, internal, records::ToolStep, worker_calls::Chain};
 use calternal_machine::{
     protocol::{ExitInfo, Stream},
     run_service::{RunEvent, RunEventKind, RunHandle},
@@ -120,9 +121,9 @@ async fn monitor_stream(
                             let _ = service.send_input(run.grant.id, &run.actor, bytes).await;
                         }
                     }
-                    Action::Reply { turn, text } => {
+                    Action::Reply { turn, text, steps } => {
                         if let Some(call) = reply_call.as_deref() {
-                            if append_reply(&host, &run, call, turn, text).await {
+                            if append_reply(&host, &run, call, turn, text, steps).await {
                                 replies.stored += 1;
                             } else {
                                 replies.failed += 1;
@@ -182,16 +183,33 @@ fn encode_callback(id: u64, result: Result<Value>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: String) -> bool {
-    let text: Arc<str> = text.into();
+/// The original reply and its step positions, held until its append commits.
+pub(crate) struct ReplyCommit {
+    pub(crate) text: Arc<str>,
+    pub(crate) steps: Arc<[ToolStep]>,
+    pub(crate) written: AtomicBool,
+}
+
+async fn append_reply(
+    host: &Arc<Host>,
+    run: &Run,
+    call: &str,
+    turn: u64,
+    text: String,
+    steps: Vec<ToolStep>,
+) -> bool {
+    let reply = Arc::new(ReplyCommit {
+        text: text.into(),
+        steps: steps.into(),
+        written: AtomicBool::new(false),
+    });
     let item = run.grant.item;
     let key = format!("reply-{turn}");
-    let written = Arc::new(AtomicBool::new(false));
     // The slot owner may still be processing the original invocation.
     // Retry with the same key so the reply can be published only once.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
     while run.admit_callback().is_ok() {
-        let text = Arc::clone(&text);
+        let text = Arc::clone(&reply.text);
         let Ok(input) =
             tokio::task::spawn_blocking(move || json!({"item":item,"text":&*text})).await
         else {
@@ -203,10 +221,10 @@ async fn append_reply(host: &Arc<Host>, run: &Run, call: &str, turn: u64, text: 
             call.to_owned(),
             input,
             key.clone(),
-            Some(written.clone()),
+            Some(reply.clone()),
         )
         .await;
-        if written.load(Ordering::Acquire) {
+        if reply.written.load(Ordering::Acquire) {
             return true;
         }
         match result {
@@ -232,14 +250,14 @@ async fn dispatch(
     call: String,
     input: Value,
     key: String,
-    reply_written: Option<Arc<AtomicBool>>,
+    reply: Option<Arc<ReplyCommit>>,
 ) -> Result<Value> {
     let RunScopeGrant { id, space, .. } = run.grant;
     let plugin = crate::identity(&run.actor).0;
     let mut chain = Chain::default();
     chain.run = Some(run.grant);
-    let track_write = reply_written.is_some();
-    chain.reply_written = reply_written;
+    let track_write = reply.is_some();
+    chain.reply = reply;
     run.admit_callback()?;
     let dispatch = host.clone().dispatch(
         Actor::run(run.actor.account, plugin, id),

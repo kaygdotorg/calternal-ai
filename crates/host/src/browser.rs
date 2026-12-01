@@ -206,7 +206,15 @@ async fn call(State(host): State<Arc<Host>>, Path(space): Path<String>, req: Req
 
 async fn session_payload(host: &Arc<Host>, account: AccountId) -> Result<Value, Failure> {
     let (name, space) = personal_space(host, account).await?;
-    let mut payload = json!({"session":{"account":account,"name":name,"space":space}});
+    let directory = host.auth.spaces();
+    let may_approve_programs =
+        tokio::task::spawn_blocking(move || directory.may_approve_programs(account, space))
+            .await
+            .map_err(internal)?
+            .map_err(auth_error)?;
+    let mut payload = json!({"session":{
+        "account":account,"name":name,"space":space,"mayApprovePrograms":may_approve_programs
+    }});
     if host.seed_development_plugins {
         let host = host.clone();
         let seeded =

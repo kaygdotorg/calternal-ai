@@ -3,11 +3,15 @@
  * Nothing in this module names any specific plugin or kind.
  */
 
+import type { ToolCallData } from "@calternal/ui";
+
 /** Authenticated browser session returned by the host sign-in route. */
 export interface SessionInfo {
   account: string;
   name: string;
   space: string;
+  /** Whether this session can review and approve programs for the space. */
+  mayApprovePrograms: boolean;
 }
 
 /** The host's answer for the current browser cookie. */
@@ -238,6 +242,13 @@ export type RecordWriter =
   | { type: "run"; id: string; plugin: string | null; starter: RecordPerson }
   | { type: "outside" };
 
+/** Stored tool step, positioned in the reply by its UTF-16 offset. */
+export interface StoredToolStep extends ToolCallData {
+  at: number;
+  /** Bounded adapter result text. */
+  result: string;
+}
+
 /** Verified record authored through the host ledger. */
 export interface VerifiedRecordData {
   anchor: string;
@@ -247,6 +258,7 @@ export interface VerifiedRecordData {
   /** When the record was written, in Unix milliseconds. */
   at: number;
   body: string;
+  tools?: StoredToolStep[];
   fields: Record<string, unknown>;
   edited?: boolean;
   redacted?: boolean;
@@ -261,6 +273,7 @@ export interface OutsideRecordData {
   anchor: string;
   author: string;
   writer: { type: "outside" };
+  tools?: never;
   author_name?: string;
   at: null;
   body: null;

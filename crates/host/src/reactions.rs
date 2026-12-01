@@ -269,17 +269,22 @@ impl Space {
         call: crate::Call,
         chain: &Chain,
     ) -> Result<(crate::write::Written, bool)> {
-        let write = self.prepare_write(actor, call, chain.change_event.as_deref())?;
+        let mut write = self.prepare_write(actor, call, chain.change_event.as_deref())?;
+        if let Some(reply) = &chain.reply {
+            write.attach_reply(reply);
+        }
         let observations = Observations::new(self, actor, chain);
         let observed = observations.is_some();
         let written = crate::write::write(self, actor, write, observations)?;
-        if let Some(reply_written) = &chain.reply_written
+        if let Some(reply) = &chain.reply
             && written.disposition != crate::write::Disposition::Previewed
             && written.value["changes"]
                 .as_array()
                 .is_some_and(|changes| changes.iter().any(|change| change["link"].is_string()))
         {
-            reply_written.store(true, std::sync::atomic::Ordering::Release);
+            reply
+                .written
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         if written.disposition == crate::write::Disposition::Committed {
             self.live.notify(None);

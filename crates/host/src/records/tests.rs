@@ -63,6 +63,7 @@ impl Fixture {
         let input = Input {
             fields: Fields::new(),
             body: Some(MESSAGE.to_owned()),
+            tools: Default::default(),
         };
         let (next, record, bytes) = make_append(
             &self.space,
@@ -80,6 +81,7 @@ impl Fixture {
         let input = Input {
             fields: Fields::new(),
             body: Some(MESSAGE.into()),
+            tools: Default::default(),
         };
         let receipt = self
             .space
@@ -241,6 +243,7 @@ fn the_author_can_edit_only_inside_the_declared_window() {
         Input {
             fields: Fields::new(),
             body: Some(MESSAGE.into()),
+            tools: Default::default(),
         },
         now - 47 * 3_600_000,
         None,
@@ -436,6 +439,7 @@ fn durable_append_preparation_repairs_partial_bytes_and_preserves_outside_edits(
         let input = Input {
             fields: Fields::new(),
             body: Some(MESSAGE.into()),
+            tools: Default::default(),
         };
         let receipt = f
             .space

@@ -17,6 +17,11 @@ export interface ReviewedProgram {
 export interface ReviewedAuthority {
   programs: ReviewedProgram[];
   destinations: string[];
+  reads: string[];
+  writes: string[];
+  /** Other operations the run can request, subject to its session grant. */
+  calls: string[];
+  slots: string[];
   /** Immutable ID of the runner image; null without programs or without a configured runner. */
   runnerImage: string | null;
 }
@@ -99,12 +104,16 @@ export function createApprovals(host: { getSession: () => SessionInfo | null; ge
     async load() {
       const session = host.getSession();
       const mine = ++generation;
-      if (!session) return;
+      if (!session?.mayApprovePrograms) {
+        waiting = [];
+        open = null;
+        return;
+      }
       const next = await waitingReviews(session, reviewCandidates(host.getPlugins()));
       if (mine === generation) waiting = next;
     },
     show(plugin: string) {
-      open = plugin;
+      if (host.getSession()?.mayApprovePrograms) open = plugin;
     },
     close() {
       open = null;

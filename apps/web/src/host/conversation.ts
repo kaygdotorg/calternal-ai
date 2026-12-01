@@ -5,7 +5,6 @@
 import type { EntryAuthor, QuoteData, ReplyPart } from "@calternal/ui";
 import { dayKey, dayLabel, isOutsideRecord, plainExcerpt } from "./format";
 import type { ItemRunState, PendingSend } from "./hostRuns";
-import { replyText } from "./runs";
 import type { PluginDecl, RecordData } from "./types";
 
 /** Entries by one author within this long of each other are one group, ms. */
@@ -25,8 +24,6 @@ export interface ConversationInput {
   records: RecordData[];
   pending: PendingSend[];
   run: ItemRunState | null;
-  /** Kept parts of finished replies, by run. */
-  replyParts: Record<string, ReplyPart[]>;
   /** Entry keys records took over from sends and live replies, by anchor. */
   entryKeys: Record<string, string>;
   viewer: { account: string; name: string };
@@ -76,15 +73,23 @@ export function recordAuthor(r: RecordData, plugins: Map<string, PluginDecl>): {
   return { author: { kind: r.run ? "agent" : "person", name }, group: r.run ? `run:${r.run}` : `author:${r.author}` };
 }
 
-/** The reply parts to draw for a record: those kept for its run, as long as their words are still the record's. */
-function partsFor(r: RecordData, input: ConversationInput): ReplyPart[] | null {
-  if (!r.run || r.body === null) return null;
-  const kept = input.run?.id === r.run ? input.run.parts : input.replyParts[r.run];
-  if (!kept?.some((p) => p.kind === "tools")) return null;
-  if (replyText(kept).trim() === r.body.trim()) return kept;
-  // The words differ (an edit, or a log read from part way): the steps stand before the stored words.
-  const calls = kept.flatMap((p) => (p.kind === "tools" ? p.calls : []));
-  return [{ kind: "tools", calls }, { kind: "text", text: r.body }];
+/** Place stored steps among the written text, grouping consecutive steps. */
+function partsFor(r: RecordData): ReplyPart[] | null {
+  if (r.body === null || !r.tools?.length) return null;
+  const parts: ReplyPart[] = [];
+  let from = 0;
+  for (const step of r.tools) {
+    const at = Math.min(step.at, r.body.length);
+    if (at > from) {
+      parts.push({ kind: "text", text: r.body.slice(from, at) });
+      from = at;
+    }
+    const last = parts.at(-1);
+    if (last?.kind === "tools") last.calls.push(step);
+    else parts.push({ kind: "tools", calls: [step] });
+  }
+  if (from < r.body.length) parts.push({ kind: "text", text: r.body.slice(from) });
+  return parts;
 }
 
 /** Builds the conversation's lines. Cost: one pass over the records. */
@@ -110,7 +115,7 @@ export function conversationLines(input: ConversationInput): Line[] {
       // A record keeps the key of the waiting or live entry it replaced, so it stays the same element.
       key: input.entryKeys[r.anchor] ?? (r.anchor || `outside:${i}`),
       record: r,
-      parts: partsFor(r, input),
+      parts: partsFor(r),
       quote: quoteOf(r.fields?.quote),
       author,
       group,
@@ -140,7 +145,7 @@ export function conversationLines(input: ConversationInput): Line[] {
   }
 
   const run = input.run;
-  if (run && !run.replied && !(run.id && runsSeen.has(run.id))) {
+  if (run && !(run.id && runsSeen.has(run.id))) {
     const plugin = plugins.get(run.filler);
     entries.push({
       t: "entry",

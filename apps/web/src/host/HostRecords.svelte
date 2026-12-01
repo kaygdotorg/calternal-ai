@@ -4,7 +4,7 @@
    * changes (no words, no Quote), the jump to the latest with what arrived meanwhile, read-position updates and the composer. Lines are built in `conversation.ts`; the caller keys this component by item.
    */
   import { untrack } from "svelte";
-  import { DateChip, Entry, MessageText, toast, Transcript, type MenuItem, type ReplyPart } from "@calternal/ui";
+  import { DateChip, Entry, MessageText, toast, Transcript, type MenuItem } from "@calternal/ui";
   import type { PluginReview } from "./approvals.svelte";
   import { conversationLines, type Line } from "./conversation";
   import { canQuoteRecord, formatClock, isOutsideRecord, plainExcerpt, type ResolvedComposer, type ResolvedPickerSlot } from "./format";
@@ -24,7 +24,6 @@
     pickerSlot,
     run = null,
     pending = [],
-    replyParts = {},
     entryKeys = {},
     reviews = [],
     onreview,
@@ -46,7 +45,6 @@
     pickerSlot: ResolvedPickerSlot | null;
     run?: ItemRunState | null;
     pending?: PendingSend[];
-    replyParts?: Record<string, ReplyPart[]>;
     entryKeys?: Record<string, string>;
     /** Approvals waiting for the space's Owner. */
     reviews?: PluginReview[];
@@ -72,13 +70,13 @@
   const canQuote = $derived(Boolean(composer?.quoteInput && composer.quoteInput in kind.records));
   const canEdit = $derived("change record" in kind.operations);
   const canRemove = $derived("remove record" in kind.operations);
-  const active = $derived(!!run && !run.replied && runIsActive(run.status));
+  const active = $derived(!!run && runIsActive(run.status));
 
   // A streamed word changes only the live entry: the lines are built again when the run's place in them changes, never for each word. The live entry reads `run` itself.
-  const runPlace = $derived(run ? `${run.key} ${run.id} ${run.replied ?? false}` : "");
+  const runPlace = $derived(run ? `${run.key} ${run.id}` : "");
   const lines = $derived.by(() => {
     void runPlace;
-    return conversationLines({ records: records ?? [], pending, run: untrack(() => run), replyParts, entryKeys, viewer, plugins });
+    return conversationLines({ records: records ?? [], pending, run: untrack(() => run), entryKeys, viewer, plugins });
   });
 
   // What was there when the conversation was first drawn arrives with no motion.
