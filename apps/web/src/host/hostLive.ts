@@ -58,6 +58,32 @@ export function buildStripItems(
   return [...ordered, ...byId.values()];
 }
 
+/**
+ * The collections the screen shows: those in the sidebar of the active app and of every app with an item open, and every open collection. The host bounds live subscriptions per account, across all of a
+ * person's tabs and devices, so nothing else is subscribed.
+ */
+export function shownCollections(
+  plugins: PluginDecl[],
+  active: PluginDecl | null,
+  windows: { kind: string; ref: string }[],
+  items: Record<string, RowData>,
+): Set<string> {
+  const apps = new Set<PluginDecl>(active ? [active] : []);
+  const shown = new Set<string>();
+  for (const w of windows) {
+    if (w.kind === "collection") shown.add(w.ref);
+    if (w.kind !== "item") continue;
+    const owner = plugins.find((p) => p.id === items[w.ref]?.kind.split(".")[0]);
+    if (owner) apps.add(owner);
+  }
+  for (const app of apps) {
+    for (const entry of Object.values(app.sidebars)[0]?.entries ?? []) {
+      if (entry.collection) shown.add(entry.collection);
+    }
+  }
+  return shown;
+}
+
 /** Reactive store hooks passed into [`createLiveSubscriptions`]. */
 export interface LiveSubHost {
   getSession: () => SessionInfo | null;
@@ -82,7 +108,9 @@ export interface LiveSubHost {
 export interface LiveSubscriptions {
   connect: (session: SessionInfo) => LiveClient;
   getClient: () => LiveClient | null;
-  subscribeCollection: (cid: string, search?: string, onRows?: (rows: RowData[]) => void) => void;
+  subscribeCollection: (cid: string, search?: string) => void;
+  /** Subscribes the collections newly in `shown`, each with its search words, and drops the rest; their last rows stay. */
+  syncCollections: (shown: Set<string>, search: Record<string, string>) => void;
   syncOpenRecordItems: (openRecordIds: Set<string>) => void;
   refreshItemDetail: (itemId: string, expectedVersion?: number) => void;
   clearDetailInFlight: (itemId: string) => void;
@@ -173,7 +201,7 @@ export function createLiveSubscriptions(h: LiveSubHost): LiveSubscriptions {
     return live;
   }
 
-  function subscribeCollection(cid: string, search = "", onRows?: (rows: RowData[]) => void) {
+  function subscribeCollection(cid: string, search = "") {
     if (!live) return;
     const prev = querySubs.get(cid);
     if (prev) prev();
@@ -191,7 +219,6 @@ export function createLiveSubscriptions(h: LiveSubHost): LiveSubscriptions {
         const nextItems = { ...h.getItems() };
         for (const r of res.rows) nextItems[r.id] = r;
         h.setItems(nextItems);
-        onRows?.(res.rows);
       },
       (_code, message) => {
         const nextResults = { ...h.getCollectionResults() };
@@ -201,6 +228,16 @@ export function createLiveSubscriptions(h: LiveSubHost): LiveSubscriptions {
       },
     );
     querySubs.set(cid, unsub);
+  }
+
+  function syncCollections(shown: Set<string>, search: Record<string, string>) {
+    for (const [cid, unsub] of querySubs) {
+      if (!shown.has(cid)) {
+        unsub();
+        querySubs.delete(cid);
+      }
+    }
+    for (const cid of shown) if (!querySubs.has(cid)) subscribeCollection(cid, search[cid] ?? "");
   }
 
   function syncOpenRecordItems(openRecordIds: Set<string>) {
@@ -256,6 +293,7 @@ export function createLiveSubscriptions(h: LiveSubHost): LiveSubscriptions {
     connect,
     getClient: () => live,
     subscribeCollection,
+    syncCollections,
     syncOpenRecordItems,
     refreshItemDetail,
     clearDetailInFlight,

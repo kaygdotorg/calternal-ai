@@ -8,7 +8,7 @@
    * sheet builders/write actions in `hostSheets.ts`, and window bodies in `HostWindowBody.svelte`.
    * Zero custom shell markup or CSS; zero hardcoded plugin, kind, or field names.
    */
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { applyScheme, currentScheme, Grip, Toasts, type MenuItem } from "@calternal/ui";
   import {
     AppStrip,
@@ -26,6 +26,7 @@
   import {
     fetchDeclarations,
     hasPendingLogout,
+    readItem,
     sessionStatus,
     signOutHost,
     subscribeAuthChannel,
@@ -39,6 +40,7 @@
     defaultCollectionFor,
     findCollection,
     findKind,
+    shownCollections,
   } from "./hostLive";
   import { createRunController, type ItemRunState } from "./hostRuns";
   import {
@@ -154,6 +156,12 @@
   const lookupKind = (qualified: string) => findKind(plugins, qualified);
 
   $effect(() => {
+    if (!declarations) return;
+    const shown = shownCollections(plugins, activePlugin, wins.list, itemsById);
+    untrack(() => liveSubs.syncCollections(shown, collectionSearch));
+  });
+
+  $effect(() => {
     const openRecordIds = new Set<string>();
     for (const w of wins.list) {
       const id = w.kind === "item" ? w.ref : w.kind === "app" ? w.sel : null;
@@ -187,36 +195,25 @@
     loadError = "";
     try {
       const decl = await fetchDeclarations(s);
-      declarations = decl;
-      const firstPlugin = decl.plugins.find((p) => Object.keys(p.sidebars).length > 0) ?? decl.plugins[0] ?? null;
-      activePluginId = firstPlugin?.id ?? null;
-
       const live = liveSubs.connect(s);
       (window as unknown as Record<string, unknown>).__hostLive = {
         forceReconnect: () => live.forceReconnect(),
         state: () => liveState,
       };
-
+      // The item that was open before a reload; one that is gone leaves the first app's list.
       const savedOpen = loadLastOpenItem(s.space);
-      let restoredOpen = false;
+      const saved = savedOpen ? await readItem(s, savedOpen).catch(() => null) : null;
+      declarations = decl;
+      const firstPlugin = decl.plugins.find((p) => Object.keys(p.sidebars).length > 0) ?? decl.plugins[0] ?? null;
+      activePluginId = saved?.kind.split(".")[0] ?? firstPlugin?.id ?? null;
 
-      for (const p of decl.plugins) {
-        for (const col of Object.values(p.collections)) {
-          liveSubs.subscribeCollection(col.qualified, "", (rows) => {
-            if (savedOpen && !restoredOpen && rows.some((r) => r.id === savedOpen)) {
-              restoredOpen = true;
-              const found = rows.find((r) => r.id === savedOpen)!;
-              const ownerPlugin = found.kind.split(".")[0];
-              if (ownerPlugin) activePluginId = ownerPlugin;
-              wins.navigate("item", savedOpen);
-              pushed = true;
-              runCtrl.restorePersistedRunForItem(savedOpen);
-            }
-          });
-        }
-      }
-
-      if (firstPlugin && !savedOpen) {
+      if (saved) {
+        const { body: _body, records: _records, ...row } = saved;
+        itemsById = { ...itemsById, [row.id]: row };
+        wins.navigate("item", row.id);
+        pushed = true;
+        runCtrl.restorePersistedRunForItem(row.id);
+      } else if (firstPlugin) {
         const defCol = defaultCollectionFor(decl.plugins, firstPlugin);
         if (defCol) wins.navigate("collection", defCol.qualified);
       }
