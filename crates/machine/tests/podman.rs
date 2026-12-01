@@ -375,7 +375,7 @@ async fn one_account_shares_claude_login_but_not_space_transcripts() {
         assert_eq!(
             sh(
                 sandbox,
-                "cat \"$CALTERNAL_CLAUDE_LOGIN_DIR/.credentials.json\""
+                "cat \"$CALTERNAL_PROVIDER_LOGIN_DIR/.credentials.json\""
             )
             .await,
             (
@@ -388,7 +388,7 @@ async fn one_account_shares_claude_login_but_not_space_transcripts() {
     assert_ne!(
         sh(
             &b,
-            "echo replaced > \"$CALTERNAL_CLAUDE_LOGIN_DIR/.credentials.json\""
+            "echo replaced > \"$CALTERNAL_PROVIDER_LOGIN_DIR/.credentials.json\""
         )
         .await
         .1,
