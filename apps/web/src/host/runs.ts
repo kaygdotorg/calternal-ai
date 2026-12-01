@@ -1,15 +1,29 @@
 /**
- * Real agent run log decoder and session persistence for mid-run reloads.
- * Parses the host's `run_log` stdout NDJSON frames (`text_delta`, `done`, `exit`)
- * with bounded line buffering and line-safe checkpoints so multi-byte UTF-8
- * sequences split across chunks are never lost on reload.
+ * Agent run log decoder, the reply it builds, and session persistence for mid-run reloads. The host's `run_log` stdout frames carry the provider adapter's NDJSON events (docs/provider-protocol.md): reply text, tool steps,
+ * errors and the turn's outcome. Lines are buffered with a bound and offsets are saved only at line ends, so a multi-byte character split across chunks is never lost on reload.
  */
+import type { ReplyPart, ToolCallData, ToolState } from "@calternal/ui";
 import type { RunLogChunk } from "./types";
-import type { RunUiState } from "./HostRecords.svelte";
 
 const MAX_PENDING_BYTES = 256 * 1024;
+/** The most tool steps one reply keeps, the adapter's own bound on pending steps. */
+const MAX_TOOL_CALLS = 128;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Where a run stands for the person watching it. */
+export type RunUiState = "starting" | "streaming" | "stopping" | "stopped" | "failed" | "lost";
+
 const RESUMABLE_STATUSES = new Set<RunUiState>(["starting", "streaming", "stopping"]);
+
+/** Whether a run in this state is still going. */
+export const runIsActive = (status: RunUiState): boolean => RESUMABLE_STATUSES.has(status);
+
+/** One decoded adapter event that changes what the person sees. */
+export type RunEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; id: string; name: string; summary: string; state?: ToolState; bytes?: number }
+  | { type: "error"; message: string }
+  | { type: "done"; outcome: string };
 
 /** Run state persisted across page reloads so an active run resumes from its last line-safe offset. */
 export interface PersistedRun {
@@ -20,22 +34,55 @@ export interface PersistedRun {
   filler: string;
   fillerOp: string;
   offset: number;
-  text: string;
+  parts: ReplyPart[];
   status: RunUiState;
   promptLink?: string;
 }
 
 /** Result of feeding one `run_log` batch into [`RunLogParser`]. */
 export interface ParsedRunBatch {
-  /** New reply text decoded from completed NDJSON lines in this batch. */
-  textDelta: string;
+  /** The events on the lines this batch completed, in order. */
+  events: RunEvent[];
   /** Last chunk offset at a completed line boundary (safe to persist and resume from). */
   safeOffset: number;
-  /** True once a `done` event has been observed on a completed line. */
-  turnDone: boolean;
   /** True once an `exit` chunk has been observed. */
   exited: boolean;
   exitCode: number | null;
+}
+
+/** Reads one adapter event object into a [`RunEvent`], or nothing for an event the conversation does not show. */
+function runEvent(value: unknown): RunEvent | null {
+  if (!value || typeof value !== "object") return null;
+  const e = value as Record<string, unknown>;
+  const text = (key: string) => (typeof e[key] === "string" ? (e[key] as string) : null);
+  switch (e.type) {
+    case "text_delta": {
+      const t = text("text");
+      return t === null ? null : { type: "text", text: t };
+    }
+    case "tool_started":
+    case "tool_output":
+    case "tool_finished": {
+      const id = text("id");
+      const name = text("name");
+      if (!id || !name) return null;
+      return {
+        type: "tool",
+        id,
+        name,
+        summary: text("summary") ?? "",
+        ...(e.type === "tool_started" ? { state: "running" as const } : {}),
+        ...(e.type === "tool_finished" ? { state: e.failed === true ? ("failed" as const) : ("done" as const) } : {}),
+        ...(e.type === "tool_output" && typeof e.bytes === "number" ? { bytes: e.bytes } : {}),
+      };
+    }
+    case "error":
+      return { type: "error", message: text("message") ?? "The agent reported an error." };
+    case "done":
+      return { type: "done", outcome: text("outcome") ?? "outcome_unknown" };
+    default:
+      return null;
+  }
 }
 
 /**
@@ -54,10 +101,9 @@ export class RunLogParser {
     this.safeOffset = initialSafeOffset;
   }
 
-  /** Feed one batch of `run_log` chunks and return decoded text plus the latest line-safe offset. */
+  /** Feed one batch of `run_log` chunks and return the decoded events plus the latest line-safe offset. */
   feed(chunks: RunLogChunk[]): ParsedRunBatch {
-    let textDelta = "";
-    let turnDone = false;
+    const events: RunEvent[] = [];
     let exited = false;
     let exitCode: number | null = null;
 
@@ -129,15 +175,8 @@ export class RunLogParser {
         const line = this.decoder.decode(lineBytes).trim();
         if (line) {
           try {
-            const parsed = JSON.parse(line) as {
-              event?: { type?: string; text?: string; outcome?: string };
-            };
-            const ev = parsed.event;
-            if (ev?.type === "text_delta" && typeof ev.text === "string") {
-              textDelta += ev.text;
-            } else if (ev?.type === "done") {
-              turnDone = true;
-            }
+            const event = runEvent((JSON.parse(line) as { event?: unknown }).event);
+            if (event) events.push(event);
           } catch {
             // Ignore non-JSON stdout lines.
           }
@@ -150,12 +189,72 @@ export class RunLogParser {
       }
     }
 
-    return { textDelta, safeOffset: this.safeOffset, turnDone, exited, exitCode };
+    return { events, safeOffset: this.safeOffset, exited, exitCode };
   }
 }
 
+/**
+ * Adds decoded events to a reply: text joins the last text part, consecutive tool steps share one part, and a later event about a step updates it where it stands. Returns the same array when nothing changed.
+ * Cost: linear in the parts for each tool event; text is appended to the last part.
+ */
+export function applyRunEvents(parts: ReplyPart[], events: RunEvent[]): ReplyPart[] {
+  let next = parts;
+  const own = () => (next === parts ? (next = parts.slice()) : next);
+  for (const e of events) {
+    if (e.type === "text") {
+      if (!e.text) continue;
+      const list = own();
+      const last = list[list.length - 1];
+      if (last?.kind === "text") list[list.length - 1] = { kind: "text", text: last.text + e.text };
+      else list.push({ kind: "text", text: e.text });
+    } else if (e.type === "tool") {
+      const at = next.findIndex((p) => p.kind === "tools" && p.calls.some((c) => c.id === e.id));
+      const { type: _type, ...change } = e;
+      if (at >= 0) {
+        const list = own();
+        const part = list[at] as Extract<ReplyPart, { kind: "tools" }>;
+        list[at] = { kind: "tools", calls: part.calls.map((c) => (c.id === e.id ? { ...c, ...change } : c)) };
+      } else {
+        if (next.reduce((n, p) => n + (p.kind === "tools" ? p.calls.length : 0), 0) >= MAX_TOOL_CALLS) continue;
+        const call: ToolCallData = { state: "running", ...change };
+        const list = own();
+        const last = list[list.length - 1];
+        if (last?.kind === "tools") list[list.length - 1] = { kind: "tools", calls: [...last.calls, call] };
+        else list.push({ kind: "tools", calls: [call] });
+      }
+    }
+  }
+  return next;
+}
+
+/** Marks every step still running as stopped: its run ended before the step reported a result. */
+export function stopRunningTools(parts: ReplyPart[]): ReplyPart[] {
+  if (!parts.some((p) => p.kind === "tools" && p.calls.some((c) => c.state === "running"))) return parts;
+  return parts.map((p) =>
+    p.kind === "tools" ? { kind: "tools", calls: p.calls.map((c) => (c.state === "running" ? { ...c, state: "stopped" as const } : c)) } : p,
+  );
+}
+
+/** The reply's written text, as the host stores it: every text part in order. */
+export const replyText = (parts: ReplyPart[]): string => parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
+
 const runStorageKey = (space: string, itemId: string) => `calternal.host.run.${space}.${itemId}`;
 const openItemKey = (space: string) => `calternal.host.open.${space}`;
+
+const TOOL_STATES = new Set<ToolState>(["running", "done", "failed", "stopped"]);
+
+function validPart(raw: unknown): raw is ReplyPart {
+  if (!raw || typeof raw !== "object") return false;
+  const p = raw as Record<string, unknown>;
+  if (p.kind === "text") return typeof p.text === "string";
+  return (
+    p.kind === "tools" &&
+    Array.isArray(p.calls) &&
+    p.calls.every((c: Record<string, unknown>) =>
+      !!c && typeof c.id === "string" && typeof c.name === "string" && typeof c.summary === "string" && TOOL_STATES.has(c.state as ToolState),
+    )
+  );
+}
 
 /** Validate a stored [`PersistedRun`] against the expected item ID before resuming. */
 export function validatePersistedRun(raw: unknown, expectedItemId: string): PersistedRun | null {
@@ -164,7 +263,7 @@ export function validatePersistedRun(raw: unknown, expectedItemId: string): Pers
   if (typeof r.id !== "string" || !UUID_RE.test(r.id)) return null;
   if (r.itemId !== expectedItemId) return null;
   if (typeof r.offset !== "number" || !Number.isInteger(r.offset) || r.offset < 0) return null;
-  if (typeof r.text !== "string") return null;
+  if (!Array.isArray(r.parts) || !r.parts.every(validPart)) return null;
   if (typeof r.label !== "string" || !r.label.trim()) return null;
   if (typeof r.slot !== "string" || typeof r.filler !== "string" || typeof r.fillerOp !== "string") return null;
   if (typeof r.status !== "string" || !RESUMABLE_STATUSES.has(r.status as RunUiState)) return null;
@@ -177,7 +276,7 @@ export function validatePersistedRun(raw: unknown, expectedItemId: string): Pers
     filler: r.filler,
     fillerOp: r.fillerOp,
     offset: r.offset,
-    text: r.text,
+    parts: r.parts as ReplyPart[],
     status: r.status as RunUiState,
     promptLink: r.promptLink as string | undefined,
   };

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A round picture stand-in: the initials of a name on a colour taken from it (the same colour every time). Fixture only: a real one shows the person's or group's picture first.
+  // A round picture stand-in for a person or a group: the initials of the name on a colour taken from it (the same colour every time), until pictures exist. Decorative: the name beside it, or the control around it, carries the meaning.
   let { name, size = "var(--avatar, 28px)" }: { name: string; size?: string } = $props();
   const initials = $derived((name.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?");
   const hue = $derived([...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7));

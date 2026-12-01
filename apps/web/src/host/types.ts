@@ -244,7 +244,8 @@ export interface VerifiedRecordData {
   author: string;
   writer: ({ type: "person" } & RecordPerson) | { type: "run"; id: string; plugin: string | null; starter: RecordPerson };
   author_name?: string;
-  at: string;
+  /** When the record was written, in Unix milliseconds. */
+  at: number;
   body: string;
   fields: Record<string, unknown>;
   edited?: boolean;
@@ -319,6 +320,12 @@ export type RunLogChunk =
   | { offset: number; event: "data"; stream: "stdout" | "stderr"; bytes: string }
   | { offset: number; event: "exit"; code: number | null; signal?: string | null };
 
+/** How a finished run ended, sent with the batch that closes its log. */
+export interface RunTerminal {
+  /** Whether the run was expected to write replies, and how many were stored or refused. */
+  replies: { expected: boolean; stored: number; failed: number };
+}
+
 /** Live run log batch frame from `GET /v1/spaces/{space}/live`. */
 export interface RunLogFrame {
   type: "run_log";
@@ -327,6 +334,8 @@ export interface RunLogFrame {
   offset: number;
   chunks: RunLogChunk[];
   stopped: boolean;
+  /** Present once the run has ended and the host knows its outcome. */
+  terminal?: RunTerminal | null;
 }
 
 /** Server-to-client frame on `GET /v1/spaces/{space}/live`. */

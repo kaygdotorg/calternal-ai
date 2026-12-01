@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Cal's icon picker: a grid of emoji and a row of colours; the person's choice is the Cal's own mark everywhere it appears (the row, the strip, the window). Opens from the Cal's menu.
   import { Sheet } from "@calternal/ui";
-  import Mark from "./Mark.svelte";
+  import { Mark } from "@calternal/ui";
   import { arr } from "../arrange.svelte";
   let { open, id, name, onclose }: { open: boolean; id: string; name: string; onclose: () => void } = $props();
   const GLYPHS = ["spark", "play", "search", "branch", "shield", "key", "bell", "code", "pulse", "terminal", "user", "folder", "wrench", "link", "apps", "clock", "edit", "archive", "share", "check"];

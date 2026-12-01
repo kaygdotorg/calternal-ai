@@ -2,7 +2,7 @@
   // One event, as a page: the calendar it is on, the title, the day and time in words, then what a person needs in the order they need it: where (with a map stand-in), who is coming and what each said, how it repeats, when it reminds, the notes, and what it is
   // about elsewhere (a mail, a chat), drawn with those kinds' own rows. "Going, Maybe, Can't" answers an invitation. A guest opens their contact page beside. Past events are quiet. Fixture only.
   import { Badge, IconButton, Selector } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import AppIcon from "../../shell/AppIcon.svelte";
   import Glyph from "../../shell/AppIcon.svelte";
   import ItemRow from "../../shell/Item.svelte";

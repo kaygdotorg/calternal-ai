@@ -503,7 +503,7 @@ wss.on("connection", (ws) => {
               anchor: "r1",
               author: ACCOUNT,
               writer: { type: "person", account: ACCOUNT, name: "Ada" },
-              at: "2026-11-29T10:00:00Z",
+              at: Date.UTC(2026, 10, 29, 10),
               body: "Verified line one\nline two",
               fields: {},
             },
@@ -566,7 +566,7 @@ try {
   assert.ok(firstRowCells[0].includes("5") || firstRowCells[0].includes("Dec"), `expected date in Due column, got ${firstRowCells[0]}`);
   assert.equal(firstRowCells[1].trim(), "Alpha");
   // Neutral row heading: item with undeclared `title`/`name` must NOT show "Must not leak" in sidebar
-  const sidebarTexts = await page.locator('[data-cid="alpha-app.table_board"] .rows .rt').allInnerTexts();
+  const sidebarTexts = await page.locator('[data-cid="alpha-app.table_board"] .rows .irow .t').allInnerTexts();
   assert.ok(sidebarTexts.includes("Untitled"), `expected neutral Untitled fallback, got ${JSON.stringify(sidebarTexts)}`);
   assert.ok(!sidebarTexts.some((t) => t.includes("Must not leak") || t.includes("Also ignored")));
   // Empty add form must not invent a `title` field
@@ -680,11 +680,11 @@ try {
   await page.click('[data-sidebar-body] [data-cid="alpha-app.logs"] button:has-text("Audit log") >> nth=0');
   await page.waitForSelector('[data-record-anchor="r1"]');
   await page.waitForSelector('[data-record-anchor="r2"][data-outside-record="true"]:has-text("Outside change (unverified)")');
-  assert.equal(await page.locator('[data-record-anchor="r2"] button[aria-label="Record actions"]').count(), 0, "outside record must not offer actions/Quote");
+  assert.equal(await page.locator('[data-record-anchor="r2"] button[aria-label="Message actions"]').count(), 0, "outside record must not offer actions/Quote");
 
   // Quote verified record r1
   await page.locator('[data-record-anchor="r1"]').hover();
-  await page.click('[data-record-anchor="r1"] button[aria-label="Record actions"]');
+  await page.click('[data-record-anchor="r1"] button[aria-label="Message actions"]');
   await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
   await page.waitForSelector('[data-composer-quote="r1"]');
 

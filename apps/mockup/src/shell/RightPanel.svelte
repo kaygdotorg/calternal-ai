@@ -3,7 +3,7 @@
   import { setContext } from "svelte";
   // The right panel (docs/ui-shell.md): flat on the background like the left sidebar, not a card. It belongs to the focused window: Details (what it is, its properties, who is on it, what happened) and Assistant (the AI chat that is in every app, here a
   // stand-in), with the two tabs at the bottom as decided. On a phone the same content is a sheet. Fixture only.
-  import Av from "./Av.svelte";
+  import { Av } from "@calternal/ui";
   import { arr } from "../arrange.svelte";
   import { panels } from "../apps/registry";
   import { KIND_APP } from "../data/collections";

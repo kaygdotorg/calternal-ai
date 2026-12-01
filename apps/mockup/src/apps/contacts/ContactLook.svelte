@@ -1,6 +1,6 @@
 <script lang="ts">
   // A person's three looks. ROW: one line (picture, name, what they are to me, quietly). CARD: picture, name and role, then the first phone and email quietly, for a board. CELL: a large picture over the name and role, for a gallery. Fixture only.
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import type { Item } from "../../data/collections";
   import { PEOPLE } from "./people";
   let { item, mode, onopen }: { item: Item; mode: "row" | "card" | "cell"; onopen?: (i: Item) => void } = $props();

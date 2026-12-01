@@ -3,7 +3,7 @@
   // The latest message and every unread one are open; older ones are a single line that opens on a tap. Quoted text is folded behind a small pill. Attachments sit under the message they came with, pictures as tiles. Reply, Reply all and Forward open a
   // compose window beside this one. MOTION (see motion.ts): a message opening rises and fades in over `--dur-base` on `--ease-out`; a header's details and a folded quote unfold (height first, then the text fades in) over the same duration and curve; the chevron turns over `--dur-fast`. Each reverses from where it is if tapped again; reduced motion makes all of them instant (the tokens read 1 ms).
     import { Button, IconButton } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import AppIcon from "../../shell/AppIcon.svelte";
   import { rise } from "../../motion";
   import { unfold } from "./motion";

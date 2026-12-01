@@ -3,7 +3,7 @@
   // The space bar is one rail split by app, the legend under it; the numbers are fixture. Details and Assistant tabs as the shared panel. Fixture only.
   import { Switch } from "@calternal/ui";
   import AppIcon from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import PanelFrame from "../../shell/PanelFrame.svelte";
   import FileThumb from "./FileThumb.svelte";
   import "./panel.css";

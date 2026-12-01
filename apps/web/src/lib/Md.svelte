@@ -1,7 +1,6 @@
 <script lang="ts">
-  // Draws parsed Markdown (lib/md.ts). Links open in a new tab with noopener. Code blocks scroll sideways, never wrap.
-  import { scrollCue } from "@calternal/ui";
-  import { parseMore, type Inline, type Parsed } from "./md";
+  // Draws parsed Markdown (@calternal/ui, lib/markdown.ts). Links open in a new tab with noopener. Code blocks scroll sideways, never wrap.
+  import { parseMore, scrollCue, type Inline, type Parsed } from "@calternal/ui";
   let { text, caret = false }: { text: string; caret?: boolean } = $props();
   // A message that grows (a streaming one) keeps the blocks it has finished and parses only its last, unfinished block again.
   let kept: Parsed | undefined;

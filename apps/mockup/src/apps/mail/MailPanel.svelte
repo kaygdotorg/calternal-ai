@@ -2,7 +2,7 @@
   import PanelFrame from "../../shell/PanelFrame.svelte";
   // Mail's right panel. For an open conversation: the sender (a small card that opens their contact page), who is on it, the attachments, the labels, and what it is about elsewhere (an event, a task, a chat: Related, drawn with each kind's own row). For a draft: where
   // it goes from and how big it is. With nothing open: the two accounts. Assistant is the shared tab, with suggestions fitted to mail. Fixture only.
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import ItemRow from "../../shell/Item.svelte";
   import { ITEMS, type Item } from "../../data/collections";
   import { wins, type Win } from "../../windows.svelte";

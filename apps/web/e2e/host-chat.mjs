@@ -7,7 +7,7 @@
  * - First-owner passkey enrollment, one-time recovery codes, ADR 0030 sign-out,
  *   and discoverable passkey sign-in;
  * - Cookie and HTTP/WebSocket origin guards;
- * - Installing `plugins-v2/calternal-chat` and a disposable harness slot filler;
+ * - Installing `plugins-v2/calternal-chat`, and approving the harness slot filler on the Owner's approval screen;
  * - Creating a chat, sending a message with a harness filler chosen via the
  *   composer slot picker, renaming via `operation.inputs`, and verifying menu
  *   items hidden/shown by server-evaluated `row.when`;
@@ -33,6 +33,8 @@ import { enterSetupCode, previewReady, previewUnit, service, startPreview } from
 import { approveHarness, slot } from "./host-run-log.mjs";
 import { HOST_EVENT_WAIT_MS, waitForHost } from "./host-test-waits.mjs";
 import { verifyReadingListAndTasks } from "./host-apps.mjs";
+import { verifyApproval } from "./host-approval.mjs";
+import { assertInsideCard, verifyChatElements } from "./host-elements.mjs";
 
 const WEB = fileURLToPath(new URL("../", import.meta.url));
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -216,7 +218,8 @@ async function fixture(directory, origin, setupCode) {
       }
     }
 
-    await approveHarness(a.page, session.space);
+    // The deployed preview approves the harness over the host calls; otherwise the approval screen does, below.
+    if (previewUnit) await approveHarness(a.page, session.space);
 
     // Confirm recovery codes and enter workspace
     await a.page.check('input[type="checkbox"]');
@@ -242,6 +245,11 @@ async function fixture(directory, origin, setupCode) {
     await a.page.click('button:has-text("Create Chat")');
     await a.page.waitForSelector('[data-open-title]:has-text("Release prep")');
 
+    if (!previewUnit) {
+      await verifyApproval(a.page, session.space, SHOT_DIR);
+      console.log("PASS 2: Owner approval screen: program, image and reach shown, Decline, expired review, Approve");
+    }
+
     // Verify r10 slot labels: composer "Message", harness picker "Ask an agent", filler "Claude Code"
     await a.page.waitForSelector('textarea[aria-label="Message"]');
     await a.page.waitForSelector('[data-slot-picker="harness"]:has-text("Ask an agent")');
@@ -261,9 +269,9 @@ async function fixture(directory, origin, setupCode) {
     // Verify stored run record uses `record.writer.plugin` from `s.declarations` ("Claude Code")
     await a.page.waitForSelector('[data-record-anchor]:has-text("Echo: First message with harness"):has-text("Claude Code")');
 
-    // Clear harness selection for plain messages
-    await a.page.click('[data-slot-picker="harness"]');
-    await a.page.getByRole("menuitem", { name: "None", exact: true }).click();
+    // The choice of agent lasts one message: the next one is plain unless asked again.
+    assert.equal(await a.page.getAttribute('[data-slot-picker="harness"]', "data-selected-filler"), "");
+    await a.page.waitForSelector('[data-record-anchor]:has-text("Echo: First message with harness") .eh [role="img"][data-p="claude"]');
 
     // Verify `when` hides `Unpin` while unpinned, then test Rename via operation.inputs
     await a.page.click('button[aria-label="Window menu"]');
@@ -366,7 +374,7 @@ async function fixture(directory, origin, setupCode) {
 
     await b.context.setOffline(false);
     await b.page.waitForSelector('[data-record-anchor]:has-text("Fourth after drop")');
-    const textsB = await b.page.locator("[data-record-anchor] .body").allInnerTexts();
+    const textsB = await b.page.locator("[data-record-anchor] [data-entry-text]").allInnerTexts();
     assert.deepEqual(textsB, [
       "First message with harness",
       "Echo: First message with harness",
@@ -398,6 +406,7 @@ async function fixture(directory, origin, setupCode) {
     await a.page.click('[data-sidebar-body] [data-cid="calternal-chat.chats"] button:has-text("Release prep v2") >> nth=0');
     await a.page.waitForSelector('[data-open-title]:has-text("Release prep v2")');
     await a.page.waitForTimeout(350);
+    await assertInsideCard(a.page, "desktop, open chat");
     await a.page.screenshot({ path: path.join(SHOT_DIR, "pair-1280-light-real.png") });
 
     // Desktop 1280 light — list
@@ -484,6 +493,9 @@ async function fixture(directory, origin, setupCode) {
       console.log(`PASS 5: real preview screenshots written to ${SHOT_DIR}`);
       return;
     }
+
+    await verifyChatElements(a, phone, origin, SHOT_DIR);
+    console.log("PASS 5: chat elements (day chip, grouping, sending, code, quote, provider mark, tool cards, Stop, jump to latest, nothing outside the card)");
 
     // Host restart while a run is active -> verify "Run lost after restart" state
     if ((await a.page.evaluate(() => document.documentElement.getAttribute("data-scheme"))) !== "light") {

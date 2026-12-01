@@ -8,8 +8,8 @@
    * sheet builders/write actions in `hostSheets.ts`, and window bodies in `HostWindowBody.svelte`.
    * Zero custom shell markup or CSS; zero hardcoded plugin, kind, or field names.
    */
-  import { onDestroy, onMount } from "svelte";
-  import { applyScheme, currentScheme, Grip, Toasts, type MenuItem } from "@calternal/ui";
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { applyScheme, currentScheme, Grip, toast, Toasts, type MenuItem, type ReplyPart } from "@calternal/ui";
   import {
     AppStrip,
     Canvas,
@@ -19,19 +19,21 @@
     watchNewWindow,
     WIDTHS,
     type StripItem,
-    type Win,
   } from "@calternal/canvas-shell";
   import "@calternal/canvas-shell/rows.css";
   import Backdrop from "../shell/Backdrop.svelte";
+  import { createApprovals } from "./approvals.svelte";
   import {
     fetchDeclarations,
     hasPendingLogout,
+    readItem,
     sessionStatus,
     signOutHost,
     subscribeAuthChannel,
     type ConnectionState,
   } from "./client";
-  import { itemMenuActions, kindHasRecords, rowTitle, type DerivedAction } from "./format";
+  import { kindHasRecords, type DerivedAction } from "./format";
+  import HostApproval from "./HostApproval.svelte";
   import HostFormSheet from "./HostFormSheet.svelte";
   import {
     buildStripItems,
@@ -39,8 +41,9 @@
     defaultCollectionFor,
     findCollection,
     findKind,
+    shownCollections,
   } from "./hostLive";
-  import { createRunController, type ItemRunState } from "./hostRuns";
+  import { createRunController, type ItemRunState, type PendingSend } from "./hostRuns";
   import {
     buildAddSheet,
     buildEditItemSheet,
@@ -54,6 +57,7 @@
   import HostSidebar from "./HostSidebar.svelte";
   import HostSignIn from "./HostSignIn.svelte";
   import HostWindowBody from "./HostWindowBody.svelte";
+  import { createWindowChrome } from "./hostWindows";
   import { loadLastOpenItem, saveLastOpenItem } from "./runs";
   import type {
     ItemDetail,
@@ -93,6 +97,9 @@
   let recordsByItem = $state<Record<string, RecordData[]>>({});
   let itemErrors = $state<Record<string, string>>({});
   let runsByItem = $state<Record<string, ItemRunState>>({});
+  let pendingSends = $state<PendingSend[]>([]);
+  let entryKeys = $state<Record<string, string>>({});
+  let replyParts = $state<Record<string, ReplyPart[]>>({});
   let sheet = $state<SheetConfig | null>(null);
 
   const collectionRows = $derived<Record<string, RowData[]>>(
@@ -130,7 +137,7 @@
     setCollectionResults: (next) => (collectionResults = next),
     getCollectionErrors: () => collectionErrors,
     setCollectionErrors: (next) => (collectionErrors = next),
-    onRecordsUpdated: (itemId, recs) => runCtrl.maybeClearCompletedRun(itemId, recs),
+    onRecordsUpdated: (itemId, recs) => runCtrl.onRecords(itemId, recs),
     onItemInvalidated: (itemId) => runCtrl.clearItemRun(itemId),
   });
 
@@ -140,6 +147,12 @@
     getPlugins: () => plugins,
     getRuns: () => runsByItem,
     setRuns: (next) => (runsByItem = next),
+    getPending: () => pendingSends,
+    setPending: (next) => (pendingSends = next),
+    getEntryKeys: () => entryKeys,
+    setEntryKeys: (next) => (entryKeys = next),
+    getReplyParts: () => replyParts,
+    setReplyParts: (next) => (replyParts = next),
     getRecords: (itemId) => recordsByItem[itemId] ?? [],
   });
 
@@ -150,8 +163,16 @@
       : "calternal",
   );
 
+  const approvals = createApprovals({ getSession: () => session, getPlugins: () => plugins });
+
   const lookupCollection = (qualified: string) => findCollection(plugins, qualified);
   const lookupKind = (qualified: string) => findKind(plugins, qualified);
+
+  $effect(() => {
+    if (!declarations) return;
+    const shown = shownCollections(plugins, activePlugin, wins.list, itemsById);
+    untrack(() => liveSubs.syncCollections(shown, collectionSearch));
+  });
 
   $effect(() => {
     const openRecordIds = new Set<string>();
@@ -172,6 +193,7 @@
   });
 
   function cleanupLive() {
+    approvals.clear();
     runCtrl.cleanup();
     collectionSearch = {};
     liveSubs.cleanup();
@@ -187,36 +209,26 @@
     loadError = "";
     try {
       const decl = await fetchDeclarations(s);
-      declarations = decl;
-      const firstPlugin = decl.plugins.find((p) => Object.keys(p.sidebars).length > 0) ?? decl.plugins[0] ?? null;
-      activePluginId = firstPlugin?.id ?? null;
-
       const live = liveSubs.connect(s);
       (window as unknown as Record<string, unknown>).__hostLive = {
         forceReconnect: () => live.forceReconnect(),
         state: () => liveState,
       };
-
+      // The item that was open before a reload; one that is gone leaves the first app's list.
       const savedOpen = loadLastOpenItem(s.space);
-      let restoredOpen = false;
+      const saved = savedOpen ? await readItem(s, savedOpen).catch(() => null) : null;
+      declarations = decl;
+      void approvals.load();
+      const firstPlugin = decl.plugins.find((p) => Object.keys(p.sidebars).length > 0) ?? decl.plugins[0] ?? null;
+      activePluginId = saved?.kind.split(".")[0] ?? firstPlugin?.id ?? null;
 
-      for (const p of decl.plugins) {
-        for (const col of Object.values(p.collections)) {
-          liveSubs.subscribeCollection(col.qualified, "", (rows) => {
-            if (savedOpen && !restoredOpen && rows.some((r) => r.id === savedOpen)) {
-              restoredOpen = true;
-              const found = rows.find((r) => r.id === savedOpen)!;
-              const ownerPlugin = found.kind.split(".")[0];
-              if (ownerPlugin) activePluginId = ownerPlugin;
-              wins.navigate("item", savedOpen);
-              pushed = true;
-              runCtrl.restorePersistedRunForItem(savedOpen);
-            }
-          });
-        }
-      }
-
-      if (firstPlugin && !savedOpen) {
+      if (saved) {
+        const { body: _body, records: _records, ...row } = saved;
+        itemsById = { ...itemsById, [row.id]: row };
+        wins.navigate("item", row.id);
+        pushed = true;
+        runCtrl.restorePersistedRunForItem(row.id);
+      } else if (firstPlugin) {
         const defCol = defaultCollectionFor(decl.plugins, firstPlugin);
         if (defCol) wins.navigate("collection", defCol.qualified);
       }
@@ -295,30 +307,22 @@
     if (session) void runItemAction(session, row, action, (cfg) => (sheet = cfg), () => closeRemovedItem(row.id));
   };
 
-  function windowTitle(w: Win): string {
-    if (w.kind === "collection") return lookupCollection(w.ref)?.title ?? "";
-    if (w.kind === "item") {
-      const row = itemsById[w.ref];
-      return row ? rowTitle(row, lookupKind(row.kind) ?? undefined) : "";
-    }
-    return plugins.find((p) => p.id === w.ref)?.name ?? "";
-  }
+  const chrome = createWindowChrome({
+    getItems: () => itemsById,
+    getPlugins: () => plugins,
+    onAction: (row, action) => handleAction(row, action),
+  });
 
-  function windowExtraMenu(w: Win): MenuItem[] {
-    if (w.kind !== "item") return [];
-    const row = itemsById[w.ref];
-    const kind = row ? lookupKind(row.kind) : null;
-    if (!row || !kind) return [];
-    return itemMenuActions(row, kind).map((a) => ({ id: `op:${a.id}`, label: a.label, danger: a.danger }));
-  }
-
-  function windowMenuPick(w: Win, id: string) {
-    if (!id.startsWith("op:") || w.kind !== "item") return;
-    const row = itemsById[w.ref];
-    const kind = row ? lookupKind(row.kind) : null;
-    if (!row || !kind) return;
-    const act = itemMenuActions(row, kind).find((a) => `op:${a.id}` === id);
-    if (act) handleAction(row, act);
+  async function approved(name: string) {
+    const current = session;
+    approvals.close();
+    if (!current) return;
+    toast(`${name} is approved`);
+    const next = await fetchDeclarations(current).catch(() => null);
+    if (session !== current) return;
+    if (next) declarations = next;
+    else toast(`Reload the page to use ${name}`);
+    await approvals.load();
   }
 
   function toggleScheme() {
@@ -496,9 +500,9 @@
       {:else}
         <Canvas
           {wins}
-          titleOf={windowTitle}
-          extraMenu={windowExtraMenu}
-          onMenuPick={windowMenuPick}
+          titleOf={chrome.title}
+          extraMenu={chrome.extraMenu}
+          onMenuPick={chrome.pick}
           {narrow}
           sidebarHidden={hidden}
           onsidebar={() => (layout.leftOpen = true)}
@@ -520,6 +524,11 @@
               {recordsByItem}
               {itemErrors}
               {runsByItem}
+              {pendingSends}
+              {entryKeys}
+              {replyParts}
+              reviews={approvals.waiting}
+              onreview={approvals.show}
               findCollection={lookupCollection}
               findKind={lookupKind}
               onsearch={setCollectionSearch}
@@ -564,6 +573,18 @@
       />
     {/if}
   </div>
+
+  {#if approvals.open}
+    <HostApproval
+      {session}
+      plugin={approvals.open}
+      onapproved={(name) => void approved(name)}
+      onclose={() => {
+        approvals.close();
+        void approvals.load();
+      }}
+    />
+  {/if}
 
   {#if sheet}
     <HostFormSheet

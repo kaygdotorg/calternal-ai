@@ -10,7 +10,7 @@
   import TableView from "./views/TableView.svelte";
   import CalendarView from "./views/CalendarView.svelte";
   import GalleryView from "./views/GalleryView.svelte";
-  import Av from "../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import { APPS, SETTINGS } from "../data/apps";
   import { ITEMS, type BigView, type Item as ItemT } from "../data/collections";
   import { arr } from "../arrange.svelte";

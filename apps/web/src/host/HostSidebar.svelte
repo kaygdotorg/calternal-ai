@@ -4,8 +4,8 @@
    * and `Section.svelte`: each entry in `sidebars/*.md` is a collapsible section showing
    * its live rows directly on the wallpaper. Zero guessed icons or hardcoded field labels.
    */
-  import { Icon } from "@calternal/ui";
-  import { AppIcon, Av } from "@calternal/canvas-shell";
+  import { Av, Icon, ListRow, StripTile } from "@calternal/ui";
+  import { AppIcon } from "@calternal/canvas-shell";
   import { formatRelativeTime, rowBadge, rowTitle } from "./format";
   import type { CollectionDecl, KindDecl, RowData, SidebarDecl } from "./types";
 
@@ -84,6 +84,8 @@
       {@const kind = kindFor(cid)}
       {@const shut = collapsed[cid] ?? (allRows.length === 0)}
       <section class="sec" data-sec data-cid={cid}>
+        <!-- a strip has no heading: its pictures stand by themselves -->
+        {#if !isStrip}
         <header class="sh">
           <button
             type="button"
@@ -115,8 +117,9 @@
             </span>
           {/if}
         </header>
+        {/if}
 
-        {#if !shut && allRows.length > 0}
+        {#if (isStrip || !shut) && allRows.length > 0}
           {#if isStrip}
             <div class="strip" role="list" aria-label={entry.title}>
               {#each shown as row (row.id)}
@@ -124,21 +127,9 @@
                 {@const badge = rowBadge(row, kind ?? undefined)}
                 {@const sel = isSelectedRow(cid, row.id)}
                 <div role="listitem" class="sl" data-row={row.id}>
-                  <button
-                    type="button"
-                    class="tile"
-                    class:sel
-                    aria-label={title}
-                    aria-current={sel ? "true" : undefined}
-                    onclick={() => onopenItem(row, cid)}
-                  >
-                    <span class="av">
-                      <Av name={title} size="var(--pin-size, 44px)" />
-                      {#if badge}
-                        <span class="badge" aria-label={`${badge.value} ${badge.name}`}>{badge.value}</span>
-                      {/if}
-                    </span>
-                  </button>
+                  <StripTile label={title} selected={sel} count={badge?.value} countLabel={badge?.name} onclick={() => onopenItem(row, cid)}>
+                    <Av name={title} size="var(--pin-size, 44px)" />
+                  </StripTile>
                 </div>
               {/each}
             </div>
@@ -150,18 +141,9 @@
                 {@const edited = row.edited ? formatRelativeTime(row.edited) : ""}
                 {@const sel = isSelectedRow(cid, row.id)}
                 <div class="rw" data-row={row.id}>
-                  <button
-                    type="button"
-                    class="irow"
-                    class:sel
-                    aria-current={sel ? "true" : undefined}
-                    onclick={() => onopenItem(row, cid)}
-                  >
-                    <span class="lead" aria-hidden="true"><Av name={title} size="28px" /></span>
-                    <span class="rt">{title}</span>
-                    {#if edited}<span class="tm">{edited}</span>{/if}
-                    {#if badge}<span class="cn" aria-label={`${badge.value} ${badge.name}`}>{badge.value}</span>{/if}
-                  </button>
+                  <ListRow {title} selected={sel} time={edited} count={badge?.value} countLabel={badge?.name} onclick={() => onopenItem(row, cid)}>
+                    {#snippet lead()}<Av name={title} />{/snippet}
+                  </ListRow>
                 </div>
               {/each}
               {#if allRows.length > LIMIT}
@@ -195,7 +177,7 @@
     padding-bottom: var(--bar);
   }
   @container (max-width: 230px) {
-    .tm, .cn { display: none; }
+    .body :global(.tm), .body :global(.cn) { display: none; }
   }
   .sec-div {
     margin: var(--sb-gap-before) 0 var(--sb-gap-head);
@@ -273,40 +255,7 @@
   .tog:active, .chev-b:active, .ab:active { scale: var(--press-scale); }
   .tog:focus-visible, .chev-b:focus-visible, .ab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-  .rows { display: flex; flex-direction: column; gap: 2px; }
-  .irow {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: var(--lead-gap, var(--s-4));
-    min-height: var(--row-h);
-    padding: 0 var(--s-5);
-    border-radius: var(--r-select);
-    color: var(--ink);
-    font-size: var(--text-ui);
-    text-align: start;
-    transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out);
-  }
-  .irow:hover { background: var(--hover); }
-  .irow:active { scale: var(--press-scale); }
-  .irow.sel { background: var(--accent-soft); font-weight: var(--strong-weight); }
-  .irow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .lead { flex: none; display: grid; place-items: center; width: var(--lead, 28px); }
-  .rt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tm { flex: none; font-size: var(--text-label); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .cn {
-    flex: none;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 6px;
-    border-radius: var(--r-pill);
-    display: grid;
-    place-items: center;
-    background: var(--accent-base);
-    color: #fff;
-    font-size: var(--text-label);
-    font-variant-numeric: tabular-nums;
-  }
+  .rows { display: grid; grid-template-columns: minmax(0, 1fr); }
   .strip {
     display: flex;
     gap: var(--s-4);
@@ -316,36 +265,6 @@
     overscroll-behavior-x: contain;
   }
   .sl { flex: none; }
-  .tile {
-    flex: none;
-    display: grid;
-    justify-items: center;
-    align-content: start;
-    gap: var(--s-2);
-    width: 56px;
-    border-radius: var(--r-menu);
-    transition: scale var(--dur-fast) var(--ease-out);
-  }
-  .tile:active { scale: var(--press-scale); }
-  .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .tile.sel .av { box-shadow: 0 0 0 2px var(--accent); border-radius: 50%; }
-  .av { position: relative; display: inline-grid; padding: 2px; border-radius: 50%; }
-  .badge {
-    position: absolute;
-    top: -2px;
-    right: -2px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 var(--s-3);
-    box-sizing: border-box;
-    border-radius: var(--r-pill);
-    background: var(--badge-bg, var(--accent-base));
-    color: #fff;
-    font-size: var(--text-label);
-    font-weight: var(--strong-weight);
-    display: grid;
-    place-items: center;
-  }
   .all {
     margin: var(--s-2) var(--s-5);
     padding: var(--s-2) var(--s-4);

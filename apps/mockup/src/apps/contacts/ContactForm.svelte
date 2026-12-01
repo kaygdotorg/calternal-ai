@@ -4,7 +4,7 @@
   import { onMount, tick } from "svelte";
   import { Button } from "@calternal/ui";
   import AppIcon from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import type { Item } from "../../data/collections";
   import { wins, type Win } from "../../windows.svelte";
   import { arrive, unfold } from "../mail/motion";

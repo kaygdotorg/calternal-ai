@@ -2,8 +2,8 @@
   // The table: delegates to `@calternal/canvas-shell`'s `TableShell` with mockup fixture columns and cell renderers.
   import { TableShell, type TableColumn } from "@calternal/canvas-shell";
   import AppIcon from "../../shell/AppIcon.svelte";
-  import Av from "../../shell/Av.svelte";
-  import Mark from "../../shell/Mark.svelte";
+  import { Av } from "@calternal/ui";
+  import { Mark } from "@calternal/ui";
   import { arr } from "../../arrange.svelte";
   import type { Item as ItemT } from "../../data/collections";
   import { itemWhen } from "../../lib/when";

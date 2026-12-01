@@ -4,7 +4,7 @@
   // note with Undo for six seconds (the message is held that long), then offers to close. MOTION (see motion.ts), in order: the shell grows the window over `--dur-morph` on `--ease-morph`; when it is about 55 % grown the form fades in and rises 6 px over `--dur-base` on `--ease-out`; when the window has settled the cursor goes to To (new message) or to the text (a reply, where To is filled). The suggestions and the sent note fade and rise over `--dur-base`; the Cc row and the folded quote unfold (height, then text). Each reverses from where it is when interrupted; reduced motion makes all of it instant, and the cursor still moves.
   import { onDestroy } from "svelte";
     import { Button, IconButton } from "@calternal/ui";
-  import Av from "../../shell/Av.svelte";
+  import { Av } from "@calternal/ui";
   import { tick as settle } from "svelte";
   import { arrive, unfold } from "./motion";
   import { onMount } from "svelte";
