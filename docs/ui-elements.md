@@ -50,17 +50,19 @@ Approving a program is the host's own screen, not an element: no plugin draws
 or restyles it. "Ask an agent" offers **Review** for an agent that waits for
 the space's Owner (never approved, a changed runner image, or changed program
 files). The screen shows the program, the image and what it can reach, with
-Approve and Decline.
+Approve and Decline. The reach section includes the kinds it can read,
+the operations it can write or call, and the slots it fills, from the
+checked declarations. The host provides a session capability flag for
+showing the review and rechecks authority on every approval call.
 
 ## Limits of this slice
 
-- Tool steps are not in the stored reply. The page keeps them for the runs it
-  watched, so a reload or another device shows the reply's text only.
+- Finished tool steps are read with the stored reply after a reload or on
+  another device. The host retains at most 32 steps and 32 KiB per reply,
+  capped at 4 KiB of metadata per step. An active or stopped run without a
+  stored reply uses its live log.
 - Not drawn yet, although the mockup shows them: the unread separator, mentions
   and the jump to one, attachments and Attach, and the right panel.
 - A chat row shows the title's initials and no muted state: the declarations do
   not say which mark a chat has or which state means muted.
-- The approval screen cannot list what the plugin may read or write in the
-  space: `s.plugins.inspect` does not return it. The plugin's description is
-  shown instead.
 - Decline is not recorded by the host; the review stays offered.

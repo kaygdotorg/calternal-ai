@@ -210,6 +210,13 @@ export async function verifyChatElements(a, phone, origin, shotDir) {
   await phone.page.waitForTimeout(400);
   await assertInsideCard(phone.page, "phone, top");
   await phone.page.screenshot({ path: path.join(shotDir, "elements-top-390-light.png") });
+  const savedTools = `${reply} [data-tool-calls][data-running="false"]`;
+  await wait(phone.page, savedTools);
+  await phone.page.reload();
+  await wait(phone.page, savedTools);
+  await phone.page.locator(`${savedTools} button[aria-expanded]`).click();
+  await wait(phone.page, `${savedTools} [data-tool-call="Read"][data-tool-state="done"]:has-text("11 B")`);
+  await wait(phone.page, `${savedTools} [data-tool-call="Bash"][data-tool-state="failed"]`);
   await other.close();
   await showcase(page, phone.page, origin, shotDir);
 }

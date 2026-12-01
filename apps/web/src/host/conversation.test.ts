@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { conversationLines, matchPending, type ConversationInput, type Line } from "./conversation";
 import type { ItemRunState, PendingSend } from "./hostRuns";
-import type { PluginDecl, RecordData } from "./types";
+import type { PluginDecl, RecordData, VerifiedRecordData } from "./types";
 
 const ME = "me";
 const at = (minute: number) => new Date(2026, 10, 19, 9, minute).getTime();
@@ -13,7 +13,7 @@ const mine = (anchor: string, minute: number, body: string, fields: Record<strin
   body,
   fields,
 });
-const agent = (anchor: string, minute: number, body: string, run: string): RecordData => ({
+const agent = (anchor: string, minute: number, body: string, run: string): VerifiedRecordData => ({
   anchor,
   author: "run",
   writer: { type: "run", id: run, plugin: "harness", starter: { account: ME, name: "Ada" } },
@@ -27,7 +27,6 @@ const input = (over: Partial<ConversationInput>): ConversationInput => ({
   records: [],
   pending: [],
   run: null,
-  replyParts: {},
   entryKeys: {},
   viewer: { account: ME, name: "Ada" },
   plugins: [harness],
@@ -57,17 +56,16 @@ describe("conversationLines", () => {
     expect(entries(lines).map((l) => [l.first, l.last])).toEqual([[true, false], [false, true], [true, true]]);
   });
 
-  it("draws an agent's record with its plugin's mark, who asked, and the kept tool steps", () => {
-    const parts = [
-      { kind: "tools" as const, calls: [{ id: "t", name: "Read", summary: "Read x", state: "done" as const }] },
-      { kind: "text" as const, text: "Answer" },
-    ];
-    const [line] = entries(conversationLines(input({ records: [agent("a", 0, "Answer", "r1")], replyParts: { r1: parts } })));
+  it("draws an agent's record with its plugin's mark, who asked, and the stored tool steps in order", () => {
+    const step = { id: "t", name: "Read", summary: "Read x", state: "done" as const, at: 2, result: "Completed", bytes: 11 };
+    const record = { ...agent("a", 0, "🗒Answer", "r1"), tools: [step, { ...step, id: "t2" }] };
+    const [line] = entries(conversationLines(input({ records: [record] })));
     expect(line!.author).toMatchObject({ kind: "agent", name: "Claude Code", icon: "claude", askedBy: "Ada" });
-    expect(line!.source === "record" && line!.parts).toBe(parts);
-    // Edited words: the steps stand before what the record now says.
-    const [edited] = entries(conversationLines(input({ records: [agent("a", 0, "Changed", "r1")], replyParts: { r1: parts } })));
-    expect(edited!.source === "record" && edited!.parts?.at(-1)).toEqual({ kind: "text", text: "Changed" });
+    expect(line!.source === "record" && line!.parts).toEqual([
+      { kind: "text", text: "🗒" },
+      { kind: "tools", calls: record.tools },
+      { kind: "text", text: "Answer" },
+    ]);
   });
 
   it("carries a quote with the quoted author's name", () => {

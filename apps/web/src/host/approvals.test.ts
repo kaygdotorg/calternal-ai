@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { reviewCandidates, reviewNeed, type PluginReview } from "./approvals.svelte";
 import type { PluginDecl } from "./types";
 
-const authority = (runnerImage: string | null) => ({ programs: [{ id: "p", kind: "executable" as const, path: "programs/p" }], destinations: [], runnerImage });
+const authority = (runnerImage: string | null) => ({ programs: [{ id: "p", kind: "executable" as const, path: "programs/p" }], destinations: [], reads: [], writes: [], calls: [], slots: [], runnerImage });
 const review = (over: Partial<PluginReview>): PluginReview => ({
   plugin: "harness",
   name: "Harness",

@@ -46,9 +46,9 @@ describe("ContentList", () => {
   });
 
   it("keeps the place of an icon the design set lacks", async () => {
-    const { view } = await draw(new MockHost({ rows: 1 }), { ...base, row: { title: { field: "title" }, icon: "book" } });
+    const { view } = await draw(new MockHost({ rows: 1 }), { ...base, row: { title: { field: "title" }, icon: "fixture-missing-icon" } });
     await flush();
-    expect(view.container.querySelector("[data-icon-missing=book]")).toBeTruthy();
+    expect(view.container.querySelector("[data-icon-missing=fixture-missing-icon]")).toBeTruthy();
   });
 
   it("shows the bind's own empty message, and only when the whole result is empty", async () => {

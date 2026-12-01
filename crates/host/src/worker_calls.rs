@@ -44,7 +44,7 @@ pub(crate) struct Chain {
     pub(crate) request: Option<String>,
     pub(crate) session_item: Option<Uuid>,
     pub(crate) run: Option<crate::runs::RunScopeGrant>,
-    pub(crate) reply_written: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) reply: Option<Arc<crate::runs::ReplyCommit>>,
     pub(crate) session: Option<crate::Session>,
     selection: Option<SlotGrant>,
 }

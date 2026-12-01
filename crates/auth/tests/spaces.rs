@@ -165,6 +165,30 @@ fn first_owner_has_capabilities_and_cannot_be_demoted_or_removed() {
 // Source people.rs member_cannot_change_roles_and_new_capability_sets_work:
 // preserve arbitrary capability-set lookup, generic refusals, and retry revocation.
 #[test]
+fn program_approval_follows_ownership_and_requires_plugin_management() {
+    let f = Fixture::new();
+    let space = f.ids.shared;
+    let owner = f.ids.owner;
+    let manager = f.add("manager", space, "manager");
+    assert!(f.spaces.may_approve_programs(owner, space).unwrap());
+    assert!(!f.spaces.may_approve_programs(manager, space).unwrap());
+    assert!(!f.spaces.may_approve_programs(f.ids.guest, space).unwrap());
+
+    f.change(owner, space, SpaceChange::Transfer { target: manager })
+        .unwrap();
+    assert!(!f.spaces.may_approve_programs(owner, space).unwrap());
+    assert!(f.spaces.may_approve_programs(manager, space).unwrap());
+
+    let c = open_conn(&f.path).unwrap();
+    c.execute(
+        "DELETE FROM space_role_capabilities WHERE role='owner' AND capability='plugins.manage'",
+        [],
+    )
+    .unwrap();
+    assert!(!f.spaces.may_approve_programs(manager, space).unwrap());
+}
+
+#[test]
 fn member_cannot_change_roles_and_new_capability_sets_work() {
     let f = Fixture::new();
     let s = f.ids.shared;

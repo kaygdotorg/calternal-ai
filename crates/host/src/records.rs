@@ -14,6 +14,8 @@ mod append;
 mod linked;
 pub(crate) use linked::split_link;
 mod seal;
+mod tools;
+pub(crate) use tools::{ToolState, ToolStep};
 
 #[cfg(target_os = "linux")]
 pub(crate) use append::append;
@@ -64,9 +66,22 @@ pub(crate) struct Input {
     #[serde(default)]
     fields: Fields,
     body: Option<String>,
+    #[serde(skip)]
+    tools: std::sync::Arc<[ToolStep]>,
 }
 
 impl Input {
+    /// Attach host-only metadata to a run reply before the record is sealed.
+    pub(crate) fn attach_reply(&mut self, reply: &crate::runs::ReplyCommit) {
+        self.tools = if self.body.as_deref() == Some(&reply.text) {
+            reply.steps.clone()
+        } else {
+            // A reply operation can rewrite the body; the original positions
+            // do not describe the resulting text.
+            tools::before_text(reply.steps.to_vec()).into()
+        };
+    }
+
     /// Submitted fields before stored defaults or preceding record values.
     pub(crate) fn refusal_inputs(&self) -> (Fields, Option<String>) {
         (self.fields.clone(), self.body.clone())
@@ -293,7 +308,7 @@ impl Space {
     }
 
     fn record_view(&self, data: &[u8], row: &Record, kind: &Kind) -> Result<Value> {
-        let (fields, body) = content(data, kind, true)?;
+        let (fields, body, steps) = content(data, kind, true)?;
         let name = self.person_name(&row.author);
         let (header, _) = std::str::from_utf8(data)
             .map_err(internal)?
@@ -302,6 +317,9 @@ impl Space {
         let mut record = json!({"anchor":row.anchor, "author":row.author, "at":row.at, "fields":fields, "body":body});
         record["writer"] = if let Some((id, plugin)) = seal::run_stamp(header)? {
             record["run"] = json!(id);
+            if let Some(steps) = steps {
+                record["tools"] = serde_json::from_str::<Value>(steps).map_err(internal)?;
+            }
             json!({"type":"run", "id":id, "plugin":plugin, "starter":{"account":row.author, "name":name}})
         } else {
             json!({"type":"person", "account":row.author, "name":name})
@@ -310,7 +328,11 @@ impl Space {
     }
 }
 
-fn content(data: &[u8], kind: &Kind, include_fields: bool) -> Result<(Fields, String)> {
+fn content<'a>(
+    data: &'a [u8],
+    kind: &Kind,
+    include_fields: bool,
+) -> Result<(Fields, String, Option<&'a str>)> {
     let (_, tail) = std::str::from_utf8(data)
         .map_err(internal)?
         .split_once('\n')
@@ -332,6 +354,7 @@ fn content(data: &[u8], kind: &Kind, include_fields: bool) -> Result<(Fields, St
         }
         body = rest;
     }
+    let (steps, body) = tools::split(body);
     let body: String = body
         .strip_prefix('\n')
         .unwrap_or(body)
@@ -347,7 +370,7 @@ fn content(data: &[u8], kind: &Kind, include_fields: bool) -> Result<(Fields, St
             line
         })
         .collect();
-    Ok((fields, body))
+    Ok((fields, body, steps))
 }
 
 /// Render a new record or edit while preserving the original header.
@@ -363,7 +386,7 @@ pub(crate) fn encode(
     if kind.records.is_empty() {
         return Err(Error::forbidden("This kind does not hold records."));
     }
-    let (mut fields, previous_body) = existing
+    let (mut fields, previous_body, previous_steps) = existing
         .map(|(_, data)| content(data, kind, true))
         .transpose()?
         .unwrap_or_default();
@@ -417,14 +440,23 @@ pub(crate) fn encode(
     for (name, value) in fields {
         data.push_str(&format!("{name}: {value}\n"));
     }
+    let body = input
+        .body
+        .as_deref()
+        .unwrap_or(&previous_body)
+        .trim_end_matches('\n');
+    if let Some(previous_steps) = previous_steps {
+        let steps = serde_json::from_str::<Vec<ToolStep>>(previous_steps).map_err(internal)?;
+        if body == previous_body {
+            tools::encode(&mut data, &steps)?;
+        } else {
+            tools::encode(&mut data, &tools::before_text(steps))?;
+        }
+    } else {
+        tools::encode(&mut data, &input.tools)?;
+    }
     data.push('\n');
-    data.push_str(&escape_body(
-        input
-            .body
-            .as_deref()
-            .unwrap_or(&previous_body)
-            .trim_end_matches('\n'),
-    ));
+    data.push_str(&escape_body(body));
     data.push_str("\n\n");
     let data = data.into_bytes();
     let ordinal = existing.map_or(ordinal, |(row, _)| row.ordinal);

@@ -154,6 +154,30 @@ pub struct MemberPage {
 }
 
 impl Spaces {
+    /// Whether the current Owner may review and enable privileged plugins in
+    /// this space. The owner relation limits the shared plugin management grant
+    /// to the person responsible for the space. Costs one cached authority read.
+    pub fn may_approve_programs(&self, actor: AccountId, space: SpaceId) -> Result<bool> {
+        self.db.read_blocking(move |c| {
+            c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM spaces s
+                   JOIN space_account_roles m ON m.space_id=s.id AND m.account_id=s.owner_account
+                   JOIN space_role_capabilities rc ON rc.role=m.role
+                   WHERE s.id=?1 AND s.owner_account=?2 AND rc.capability=?3)",
+            )
+            .map_err(sql)?
+            .query_row(
+                params![
+                    space.to_string(),
+                    actor.to_string(),
+                    Capability::PluginsManage.name()
+                ],
+                |row| row.get(0),
+            )
+            .map_err(sql)
+        })
+    }
+
     /// Return at most 50 direct grants after checking space access in one read
     /// snapshot. Cost: one authorization query and up to two indexed grant seeks.
     pub fn members(

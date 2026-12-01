@@ -1,6 +1,6 @@
 /**
  * What `HostApp` has under way in a conversation: sends the host has not shown back yet, and live agent runs (run-log subscriptions, mid-run persistence, Stop, Retry) with the reply each one builds.
- * A reply's tool steps are only in the run log, not in the stored record, so they are kept in memory for the runs this page watched (`replyParts`).
+ * Once its stored record arrives, the host owns the finished reply and the live state is released.
  */
 import type { ReplyPart } from "@calternal/ui";
 import { hostCall, LiveClient } from "./client";
@@ -18,9 +18,6 @@ import {
   type RunUiState,
 } from "./runs";
 import type { KindDecl, PluginDecl, RecordData, RowData, RunTerminal, SessionInfo } from "./types";
-
-/** The most finished replies whose tool steps the page keeps. */
-const MAX_KEPT_REPLIES = 64;
 
 /** Per-item run state tracked by `HostApp`. */
 export interface ItemRunState {
@@ -40,8 +37,6 @@ export interface ItemRunState {
   startedAt: number;
   /** The turn's outcome once the adapter has reported it. */
   outcome?: string;
-  /** True once the stored reply is among the records: the record is drawn instead, while the log is read to its end. */
-  replied?: boolean;
   error?: string;
   canRetry?: boolean;
   promptLink?: string;
@@ -77,8 +72,6 @@ export interface RunControllerHost {
   getEntryKeys: () => Record<string, string>;
   setEntryKeys: (next: Record<string, string>) => void;
   /** Tool steps and text of finished replies, by run. */
-  getReplyParts: () => Record<string, ReplyPart[]>;
-  setReplyParts: (next: Record<string, ReplyPart[]>) => void;
   getRecords: (itemId: string) => RecordData[];
 }
 
@@ -115,14 +108,6 @@ export function createRunController(h: RunControllerHost): RunController {
 
   const setRun = (run: ItemRunState) => h.setRuns({ ...h.getRuns(), [run.itemId]: run });
 
-  /** Keeps a finished reply's parts, oldest dropped first. */
-  function keepReply(run: ItemRunState) {
-    if (!run.id || !run.parts.some((p) => p.kind === "tools")) return;
-    const entries = Object.entries(h.getReplyParts()).filter(([id]) => id !== run.id);
-    entries.push([run.id, stopRunningTools(run.parts)]);
-    h.setReplyParts(Object.fromEntries(entries.slice(-MAX_KEPT_REPLIES)));
-  }
-
   function clearItemRun(itemId: string) {
     detachRunSub(itemId);
     const session = h.getSession();
@@ -130,7 +115,6 @@ export function createRunController(h: RunControllerHost): RunController {
     const runs = h.getRuns();
     const run = runs[itemId];
     if (run) {
-      if (run.replied) keepReply(run);
       const next = { ...runs };
       delete next[itemId];
       h.setRuns(next);
@@ -140,7 +124,7 @@ export function createRunController(h: RunControllerHost): RunController {
   function persistRunState(run: ItemRunState) {
     const session = h.getSession();
     if (!session) return;
-    if (runIsActive(run.status) && !run.replied && run.id) {
+    if (runIsActive(run.status) && run.id) {
       savePersistedRun(session.space, {
         id: run.id,
         itemId: run.itemId,
@@ -172,20 +156,11 @@ export function createRunController(h: RunControllerHost): RunController {
   function onRecords(itemId: string, recs: RecordData[]) {
     settlePending(itemId, recs);
     const run = h.getRuns()[itemId];
-    if (!run || !run.id || run.replied || !runIsActive(run.status)) return;
+    if (!run || !run.id) return;
     const reply = recs.find((r) => r.run === run.id);
     if (!reply) return;
     h.setEntryKeys({ ...h.getEntryKeys(), [reply.anchor]: run.key });
-    // The stored reply takes the live entry's place; the log is still read to its end for the last tool results.
-    if (!runSubs.has(itemId)) {
-      keepReply(run);
-      clearItemRun(itemId);
-      return;
-    }
-    const replied = { ...run, replied: true };
-    keepReply(replied);
-    setRun(replied);
-    persistRunState(replied);
+    clearItemRun(itemId);
   }
 
   /** How a run whose log has ended stands, when no stored reply has replaced it. */
@@ -203,11 +178,11 @@ export function createRunController(h: RunControllerHost): RunController {
   function attachRunLog(itemId: string, initial: ItemRunState) {
     const live = h.getLive();
     if (!live || !initial.id) return;
-    const earlier = h.getRuns()[itemId];
-    if (earlier && earlier.id !== initial.id) keepReply(earlier);
     detachRunSub(itemId);
     const parser = new RunLogParser(initial.offset);
     setRun(initial);
+    onRecords(itemId, h.getRecords(itemId));
+    if (h.getRuns()[itemId]?.id !== initial.id) return;
     persistRunState(initial);
 
     const unsub = live.subscribeRunLog(
@@ -226,27 +201,16 @@ export function createRunController(h: RunControllerHost): RunController {
           if (stopped || parsed.exited) {
             detachRunSub(itemId);
             next.parts = stopRunningTools(next.parts);
-            if (next.replied || h.getRecords(itemId).some((r) => r.run === next.id)) {
-              next = { ...next, replied: true };
-              setRun(next);
-              clearItemRun(itemId);
-              return;
-            }
             next = { ...next, ...ended(next, terminal) };
             next.canRetry = (next.status === "stopped" || next.status === "failed") && Boolean(next.fillerOp && next.promptLink);
           }
           setRun(next);
-          if (next.replied) keepReply(next);
           persistRunState(next);
         },
         onError: (code, message) => {
           const cur = h.getRuns()[itemId];
           if (!cur || cur.id !== initial.id) return;
           detachRunSub(itemId);
-          if (cur.replied) {
-            clearItemRun(itemId);
-            return;
-          }
           const updated: ItemRunState = {
             ...cur,
             parts: stopRunningTools(cur.parts),
@@ -294,7 +258,6 @@ export function createRunController(h: RunControllerHost): RunController {
       status: "starting",
       startedAt: Date.now(),
       outcome: undefined,
-      replied: false,
       error: undefined,
       canRetry: false,
     };
@@ -384,8 +347,6 @@ export function createRunController(h: RunControllerHost): RunController {
     });
 
     if (fillerObj && picker) {
-      const earlier = h.getRuns()[item.id];
-      if (earlier) keepReply(earlier);
       detachRunSub(item.id);
       setRun(runState({}));
     }
@@ -436,7 +397,6 @@ export function createRunController(h: RunControllerHost): RunController {
     h.setRuns({});
     h.setPending([]);
     h.setEntryKeys({});
-    h.setReplyParts({});
   }
 
   return {

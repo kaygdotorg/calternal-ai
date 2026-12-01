@@ -46,6 +46,9 @@ export async function verifyApproval(page, space, shotDir) {
   await page.keyboard.press("Escape");
 
   const review = await call(page, space, "s.plugins.inspect", { plugin: slot.filler });
+  assert.deepEqual(review.requested.reads, ["calternal-chat-claude-code.runs", "calternal-chat.chats"]);
+  assert.deepEqual(review.requested.writes, ["calternal-chat.chats.send"]);
+  assert.deepEqual(review.requested.slots, ["calternal-chat:harness"]);
   await openReview(page);
   const text = await page.locator(sheet).innerText();
   assert.match(text, /Approve Claude Code\?/);
@@ -56,6 +59,9 @@ export async function verifyApproval(page, space, shotDir) {
   assert.match(text, /any public internet address over HTTPS/);
   assert.match(text, /Private and local networks are blocked/);
   assert.match(text, /sends data nowhere/);
+  assert.match(text, /Reads in the session: .*calternal-chat\.chats/);
+  assert.match(text, /Writes in the session: calternal-chat.chats.send/);
+  assert.match(text, /Fills: calternal-chat:harness/);
   await page.waitForTimeout(400);
   await inside(page);
   await page.screenshot({ path: path.join(shotDir, "approval-1280-light.png") });

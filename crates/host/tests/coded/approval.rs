@@ -45,6 +45,20 @@ async fn exact_owner_approval_is_required_for_install_and_update() {
         reviewed["requested"]["programs"][0]["path"],
         "programs/test"
     );
+    let other = Actor::account(f.auth.create("Morgan").await.unwrap().id);
+    for (call, input) in [
+        ("s.plugins.list", json!({})),
+        ("s.plugins.inspect", json!({"plugin":plugin})),
+        (
+            "s.plugins.apply",
+            json!({"plugin":plugin,"approval":reviewed["approval"]}),
+        ),
+    ] {
+        assert_eq!(
+            issue(other.clone(), call, input).await.unwrap_err().code,
+            ErrorCode::Forbidden,
+        );
+    }
     assert!(apply(Value::Null).await.is_err());
     assert_eq!(
         issue(

@@ -4,7 +4,6 @@
    * Separated from `HostApp.svelte` so shell layout and window content stay cleanly modular.
    */
   import type { Win } from "@calternal/canvas-shell";
-  import type { ReplyPart } from "@calternal/ui";
   import type { PluginReview } from "./approvals.svelte";
   import { hostCall } from "./client";
   import {
@@ -44,7 +43,6 @@
     runsByItem,
     pendingSends,
     entryKeys,
-    replyParts,
     reviews,
     onreview,
     findCollection,
@@ -77,7 +75,6 @@
     runsByItem: Record<string, ItemRunState>;
     pendingSends: PendingSend[];
     entryKeys: Record<string, string>;
-    replyParts: Record<string, ReplyPart[]>;
     reviews: PluginReview[];
     onreview: (plugin: string) => void;
     findCollection: (qualified: string) => CollectionDecl | null;
@@ -147,7 +144,6 @@
           pickerSlot={picker}
           run={runsByItem[row.id] ?? null}
           pending={pendingSends.filter((p) => p.itemId === row.id)}
-          {replyParts}
           {entryKeys}
           {reviews}
           {onreview}

@@ -7,6 +7,7 @@ use calternal_types::Error;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS plugin_approvals (
     plugin TEXT PRIMARY KEY REFERENCES installations(plugin), revision INTEGER NOT NULL, image TEXT
@@ -37,11 +38,22 @@ impl Host {
         call: Call,
         session: Option<&Session>,
     ) -> Result<Value> {
-        if actor.via.is_some() {
-            return Err(Error::forbidden(
-                "Only the space Owner can approve a plugin.",
-            ));
-        }
+        let admit_approval = || {
+            let admission = self.admit_session_blocking(session)?;
+            if actor.via.is_some()
+                || !self
+                    .auth
+                    .spaces()
+                    .may_approve_programs(actor.account, space_id)
+                    .map_err(internal)?
+            {
+                return Err(Error::forbidden(
+                    "Only the space Owner can approve a plugin.",
+                ));
+            }
+            Ok(admission)
+        };
+        drop(admit_approval()?);
         if call.slot_selection.is_some() || call.idempotency_key.is_some() {
             return Err(Error::invalid_input(
                 "Plugin review accepts only its input arguments.",
@@ -52,7 +64,7 @@ impl Host {
                 return Err(Error::invalid_input("Plugin listing takes no arguments."));
             }
             return self.with_space(actor, space_id, |space| {
-                let _admission = self.admit_session_blocking(session)?;
+                let _admission = admit_approval()?;
                 Ok(
                     json!({"plugins":self.plugin_sources.iter().map(|(id, _)| json!({
                     "id": id,
@@ -71,7 +83,7 @@ impl Host {
         let image = runner.as_ref().map(|runner| runner.image());
         if call.call == "s.plugins.inspect" && request.approval.is_none() {
             return self.with_space(actor, space_id, |space| {
-                let _admission = self.admit_session_blocking(session)?;
+                let _admission = admit_approval()?;
                 let files = bundle(source)?;
                 let next = space.candidate(&files, true, Some(&request.plugin))?;
                 let previous = space.plugins.get(&request.plugin);
@@ -85,8 +97,8 @@ impl Host {
                     "version": next.manifest.version,
                     "description": next.manifest.body,
                     "source": "operator",
-                    "current": previous.map(|plugin| review(&plugin.manifest, current_image)),
-                    "requested": review(&next.manifest, image),
+                    "current": previous.map(|plugin| review(plugin, current_image)),
+                    "requested": review(&next, image),
                     "currentFingerprint": state.as_ref().map(|state| state.digest.to_hex().to_string()),
                     "requestedFingerprint": blake3::Hash::from_bytes(digest).to_hex().to_string(),
                     "approvalRequired": requires_approval(&next.manifest)
@@ -110,7 +122,7 @@ impl Host {
         };
         let (files, digest, processes, already_installed) =
             self.with_space(actor, space_id, |space| {
-                let _admission = self.admit_session_blocking(session)?;
+                let _admission = admit_approval()?;
                 let files = bundle(source)?;
                 let digest = space.bundle_digest(&files);
                 check(space, digest)?;
@@ -127,7 +139,7 @@ impl Host {
             self.probe_plugin(&files, processes)?
         };
         self.with_space(actor, space_id, |space| {
-            let _admission = self.admit_session_blocking(session)?;
+            let _admission = admit_approval()?;
             check(space, digest)?;
             let next = space.candidate(&files, true, Some(&request.plugin))?;
             // The token binds the snapshot used for both probing and applying.
@@ -142,7 +154,8 @@ impl Host {
     }
 }
 
-fn review(manifest: &Manifest, image: Option<&str>) -> Value {
+fn review(plugin: &calternal_format::Plugin, image: Option<&str>) -> Value {
+    let manifest = &plugin.manifest;
     let programs: Vec<_> = manifest
         .programs
         .iter()
@@ -154,9 +167,41 @@ fn review(manifest: &Manifest, image: Option<&str>) -> Value {
             })
         })
         .collect();
+    let reads = manifest
+        .reads
+        .iter()
+        .cloned()
+        .chain(
+            plugin
+                .kinds
+                .keys()
+                .map(|kind| format!("{}.{kind}", manifest.id)),
+        )
+        .collect::<BTreeSet<_>>();
+    let writes = plugin
+        .kinds
+        .values()
+        .filter(|kind| !kind.records.is_empty())
+        .map(|kind| format!("{}.{}.append record", manifest.id, kind.id))
+        .chain(manifest.replies.values().cloned())
+        .collect::<BTreeSet<_>>();
+    let calls = manifest
+        .calls
+        .iter()
+        .filter(|call| !writes.contains(*call))
+        .collect::<Vec<_>>();
+    let slots = manifest
+        .fills()
+        .filter(|fill| fill.slot.is_some())
+        .map(|fill| fill.place.as_str())
+        .collect::<BTreeSet<_>>();
     json!({
         "programs": programs,
         "destinations": manifest.destinations,
+        "reads": reads,
+        "writes": writes,
+        "calls": calls,
+        "slots": slots,
         "runnerImage": if programs.is_empty() { None } else { image },
     })
 }

@@ -118,7 +118,7 @@ impl Space {
         {
             return Err(outside());
         }
-        content(&bytes, kind, false).map(|(_, body)| LinkedRecord {
+        content(&bytes, kind, false).map(|(_, body, _)| LinkedRecord {
             author,
             ordinal,
             body,

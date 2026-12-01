@@ -1,6 +1,18 @@
 //! Apply changes to a staged item before its durable publication.
 use super::*;
 
+impl PreparedWrite {
+    /// Attach step metadata only to the first append for the fenced reply.
+    pub(crate) fn attach_reply(&mut self, reply: &crate::runs::ReplyCommit) {
+        if !self.input.preview
+            && !reply.written.load(std::sync::atomic::Ordering::Acquire)
+            && let [Change::Append { record, .. }] = self.input.changes.as_mut_slice()
+        {
+            record.attach_reply(reply);
+        }
+    }
+}
+
 pub(super) fn apply(
     space: &Space,
     actor: &Actor,
