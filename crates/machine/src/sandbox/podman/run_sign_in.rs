@@ -214,6 +214,10 @@ fn private_regular(metadata: &std::fs::Metadata) -> bool {
 }
 
 fn read_checked(file: File, private: bool) -> io::Result<Vec<u8>> {
+    read_bounded(check_file(file, private)?)
+}
+
+fn check_file(file: File, private: bool) -> io::Result<File> {
     let metadata = file.metadata()?;
     if !metadata.is_file()
         || metadata.nlink() != 1
@@ -222,6 +226,10 @@ fn read_checked(file: File, private: bool) -> io::Result<Vec<u8>> {
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    Ok(file)
+}
+
+fn read_bounded(file: File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MAX_CREDENTIAL_BYTES + 1)
         .read_to_end(&mut bytes)?;
@@ -271,9 +279,10 @@ mod tests {
             .unwrap()
             .open_file("credential.json")
             .unwrap();
+        let file = check_file(file, true).unwrap();
         std::fs::rename(&replacement, &original).unwrap();
         let staged = root.path().join("private/credential.json");
-        stage_checked(&read_checked(file, true).unwrap(), &staged).unwrap();
+        stage_checked(&read_bounded(file).unwrap(), &staged).unwrap();
         assert_eq!(
             std::fs::read_to_string(&staged).unwrap(),
             "synthetic original"
