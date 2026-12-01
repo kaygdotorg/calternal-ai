@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::space::Head;
-use calternal_types::{AccountId, SpaceId};
+use calternal_types::{AccountId, ErrorCode, SpaceId};
 
 #[test]
 fn query_charges_declared_viewer_defaults_before_every_candidate_copy() {

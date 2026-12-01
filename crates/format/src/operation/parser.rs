@@ -45,6 +45,9 @@ pub(crate) fn parse(
                 }
                 "inputs" if operation.is_coded() => {
                     section.block()?;
+                    if section.children.is_empty() {
+                        return Err(section.site.error("Declare at least one input field"));
+                    }
                     parse_inputs(&mut operation, section.children, depth + 2)?;
                 }
                 _ => {

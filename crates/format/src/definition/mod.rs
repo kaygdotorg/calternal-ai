@@ -28,14 +28,16 @@ mod secondary;
 
 pub use collection::{
     BoardMove, Collection, CollectionView, ColumnSource, ShareSource, Sort, Source, Total,
-    ViewColumn,
+    TotalEntry, ViewColumn,
 };
 pub use kind::{Editability, ItemForm, Kind};
 pub use manifest::{Manifest, Program, Refusal};
 pub use places::{ComposerBindings, Fill, FillBinding, Slot};
 pub use presentation::{PageEntry, RecordSection, RowEntry, RowRole};
 pub use profile::{ProfileNavigation, parse_profile_navigation};
-pub use secondary::{AgentRule, AgentRules, Sidebar, SidebarEntry, parse_agent_rules};
+pub use secondary::{
+    AgentRule, AgentRules, Sidebar, SidebarDynamic, SidebarEntry, parse_agent_rules,
+};
 
 /// One supplied entry in a plugin folder.
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +85,6 @@ pub struct Directive {
     pub value: String,
     /// Nested declaration lines in source order.
     pub children: Vec<Directive>,
-    pub(crate) site: Site,
     pub(crate) fill: Option<Box<Fill>>,
 }
 
@@ -193,6 +194,33 @@ pub fn parse_plugin(
         let slot = plugin.manifest.slots.get_mut(&id).expect("resolved slot");
         slot.resolved_operation = Some(format!("{kind}.{operation}"));
         slot.target_kind = Some(kind);
+    }
+    let fills: BTreeMap<_, _> = plugin
+        .manifest
+        .fills()
+        .filter_map(|fill| {
+            let reference = match &fill.binding {
+                FillBinding::Operation(reference)
+                | FillBinding::Receive {
+                    operation: reference,
+                    ..
+                } => reference,
+                _ => return None,
+            };
+            let (kind, operation) = install::operation(&plugin, reference)?;
+            let target = format!("{}.{}.{}", plugin.manifest.id, kind.id, operation.name);
+            Some((fill.place.clone(), target))
+        })
+        .collect();
+    for child in plugin
+        .manifest
+        .directives
+        .iter_mut()
+        .flat_map(|entry| &mut entry.children)
+    {
+        if let Some(fill) = &mut child.fill {
+            fill.operation_id = fills.get(&fill.place).cloned();
+        }
     }
     for collection in plugin.collections.values_mut() {
         collection::bind::views(
@@ -336,7 +364,6 @@ impl Section<'_> {
             key: self.key.into(),
             value: self.value.into(),
             children: directives(self.children)?,
-            site: self.line.site,
             fill: None,
         })
     }
@@ -401,7 +428,6 @@ pub(super) fn directives(lines: &[Line]) -> Result<Vec<Directive>, Diagnostic> {
             key: key.into(),
             value: value.into(),
             children: directives(&lines[at + 1..end])?,
-            site: line.site,
             fill: None,
         });
         at = end;

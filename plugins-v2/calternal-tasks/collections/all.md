@@ -11,4 +11,5 @@ totals:
 views:
   list: title, first date, priority, next
   board: status
+    move "done": done
 ---

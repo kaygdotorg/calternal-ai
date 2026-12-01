@@ -91,7 +91,7 @@ fn compiles_revision_10_metadata_at_install() {
     assert_eq!(fill.label.as_deref(), Some("A \"quoted\" title"));
     assert_eq!(
         plugin.manifest.operation_fill("example", "editor"),
-        Some("notes.send")
+        Some("example.notes.send")
     );
     let kind = &plugin.kinds["notes"];
     for key in ["score", "counted", "total"] {

@@ -10,10 +10,11 @@ fields:
   read: yes/no, default no
   added: date, default today
   site: = domain(url)
-row: title, site
+row: title title, subtitle site
 search: title, site, body
 operations:
   add: url, title
   mark read: set read = yes, when not read, swipe, primary
+    label: "Mark read"
 ---
 Links saved to read later. One file per link.

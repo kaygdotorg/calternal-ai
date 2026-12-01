@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
+    if actor.via.is_some() {
+        return json!({"catalogue":super::catalogue::project(space, actor)});
+    }
     let mut plugins = BTreeMap::new();
     for (id, plugin) in &space.plugins {
         let kinds: Map<_, _> = plugin
@@ -57,7 +60,7 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                         "from":from,"sort":sort,"views":views,"icon":collection.icon,
                         "grouped":collection.group.is_some(),
                         "totals":collection.totals.iter().map(|total| json!({"function":total.function,"field":total.field})).collect::<Vec<_>>(),
-                        "namedTotals":collection.named_total_order
+                        "namedTotals":collection.named_total_ids().collect::<Vec<_>>()
                     }),
                 ))
             })
@@ -143,7 +146,10 @@ pub(crate) fn describe(space: &Space, actor: &Actor) -> Value {
                 .collect(),
         );
     }
-    json!({"space":space.id,"plugins":plugins.into_values().collect::<Vec<_>>()})
+    json!({
+        "space":space.id,"plugins":plugins.into_values().collect::<Vec<_>>(),
+        "catalogue":super::catalogue::project(space, actor)
+    })
 }
 
 fn sidebar_entry(
@@ -152,6 +158,9 @@ fn sidebar_entry(
     plugin: &str,
     entry: &format::SidebarEntry,
 ) -> Option<Value> {
+    if entry.dynamic.is_some() {
+        return None;
+    }
     let Some((collection, owner)) = &entry.collection_ref else {
         let title = entry.title.as_ref()?;
         return Some(json!({"type":"section","title":title}));
@@ -218,29 +227,27 @@ fn kind_json(plugin: &str, qualified: &str, kind: &format::Kind) -> Value {
             PageEntry::Field(name) => json!({"kind":"field","name":name}),
         })
         .collect::<Vec<_>>();
-    let row = kind
-        .row
-        .iter()
-        .map(|entry| {
-            let role = match entry.role {
-                format::RowRole::Title => "title",
-                format::RowRole::Subtitle => "subtitle",
-                format::RowRole::Leading => "leading",
-                format::RowRole::Time => "time",
-                format::RowRole::Badge | format::RowRole::Extra => return entry.field.clone(),
-            };
-            format!("{role} {}", entry.field)
-        })
-        .collect::<Vec<_>>();
-    let operations = kind
+    let row: Vec<_> = kind.row.iter().map(|entry| &entry.field).collect();
+    let mut operations = kind
         .operations
         .values()
+        .filter(|op| !matches!(&op.form, OperationForm::Set(assignments)
+            if matches!(assignments.as_slice(), [assignment] if assignment.state
+                && assignment.value.is_none()
+                && kind.state.get(&assignment.target).is_some_and(|field| field.field_type == Some(FieldType::Anchor)))))
         .map(|op| (op.name.clone(), operation_json(op)))
         .chain(
             kind.implicit_operations()
                 .map(|op| (op.name.clone(), operation_json(&op))),
         )
         .collect::<Map<_, _>>();
+    if let Some(key) = &kind.read_position {
+        let target = format!("state.{key}");
+        operations.insert("read position".into(), json!({
+            "name":"read position","form":"set","fields":[],"placement":[],"inputs":{},
+            "target":target,"value":"ask","assignments":[{"target":target,"value":"ask","ask":true}]
+        }));
+    }
     json!({
         "id":kind.id,"qualified":qualified,"plugin":plugin,"name":kind.name,"folder":kind.folder,
         "editable":if kind.editable == format::Editability::Outside {"outside"} else {"operations"},
@@ -264,6 +271,9 @@ fn fields_json(fields: &BTreeMap<String, Field>) -> Map<String, Value> {
         }
         if let Some(FieldType::List(item)) = &field.field_type {
             view["itemType"] = json!(field_type(item));
+        }
+        if field.field_type == Some(FieldType::Tags) {
+            view["itemType"] = json!("text");
         }
         if let Some(default) = field.default.as_ref().and_then(constant) {
             view["default"] = default;
@@ -342,6 +352,7 @@ fn field_type(field: &FieldType) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Tags => "list(text)".into(),
         Url => "url".into(),
         Link(target) => format!("link({target})"),
         Person => "person".into(),

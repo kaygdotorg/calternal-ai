@@ -328,3 +328,6 @@ fn named_total_failure_is_distinct_from_empty() {
     assert_eq!(errors.len(), 1);
     assert!(errors["broken"].is_string());
 }
+
+#[path = "declaration_apps/revision_11.rs"]
+mod revision_11;

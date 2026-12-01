@@ -53,6 +53,8 @@ pub struct Fill {
     pub slot: Option<(String, String)>,
     /// Typed binding in the supplying plugin.
     pub binding: FillBinding,
+    /// Qualified operation route for operation and receive fillers.
+    pub operation_id: Option<String>,
     /// Display label. When absent, clients use the supplying plugin name.
     pub label: Option<String>,
     pub(crate) site: Site,
@@ -266,6 +268,7 @@ pub(super) fn fill(place: &Section<'_>) -> Result<Fill, Diagnostic> {
         place: place.key.into(),
         slot,
         binding,
+        operation_id: None,
         label,
         site: place.site,
     })

@@ -89,6 +89,15 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Slots in declaration order, keyed by their plugin-local IDs.
+    pub fn ordered_slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
+        self.directives
+            .iter()
+            .filter(|line| line.key == "slots")
+            .flat_map(|line| &line.children)
+            .map(|line| (line.key.as_str(), &self.slots[&line.key]))
+    }
+
     /// Read checked fillers in declaration order from the installed manifest.
     pub fn fills(&self) -> impl Iterator<Item = &Fill> {
         self.directives
@@ -109,7 +118,7 @@ impl Manifest {
         });
         let fill = fills.next()?;
         match &fill.binding {
-            FillBinding::Operation(target) if fills.next().is_none() => Some(target),
+            FillBinding::Operation(_) if fills.next().is_none() => fill.operation_id.as_deref(),
             _ => None,
         }
     }

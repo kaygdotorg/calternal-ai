@@ -1,24 +1,25 @@
 //! Select authorized rows and supply viewer context to the pure format engine.
 mod ad_hoc;
-mod budget;
-mod projection;
-mod search;
 mod state;
 pub(crate) use state::state;
+mod budget;
+mod projection;
+mod record_projection;
+mod search;
+mod typed_projection;
 
 #[cfg(test)]
 mod tests;
 
 use crate::clock::{ClientClock, Clock};
-use crate::declarations::{self, Collection, FieldType, Kind};
+use crate::declarations::catalogue::actions::{self, Target};
+use crate::declarations::{self, Collection, Kind};
 use crate::internal;
 use crate::records::Record;
 use crate::space::{Row, Space};
 use ad_hoc::ad_hoc;
 use budget::Budget;
 use calternal_format as format;
-#[cfg(test)]
-use calternal_types::ErrorCode;
 use calternal_types::{Actor, Error, Result, Via};
 use rusqlite::params;
 use serde::Deserialize;
@@ -117,7 +118,7 @@ fn select(
             Cow::Owned(ad_hoc(input.filter.as_deref(), &input.sort)?),
         ),
         (None, Some(id)) if input.filter.is_none() && input.sort.is_empty() => {
-            let collection = space.collection(id)?;
+            let (owner, collection) = space.collection_with_owner(id)?;
             if collection.share_source == format::ShareSource::Shared {
                 return Err(Error::forbidden(
                     "Shared collections are outside this host slice.",
@@ -126,7 +127,6 @@ fn select(
             let [format::Source::Kind(from)] = collection.sources.as_slice() else {
                 return Err(Error::invalid_input("A collection must select one kind."));
             };
-            let owner = id.split_once('.').expect("qualified collection").0;
             let from = if from.contains('.') {
                 from.clone()
             } else {
@@ -210,17 +210,34 @@ fn select(
         &|index, row| search.matches(index, row),
         &mut budget,
     )?;
-    projection::page(
+    let mut result = projection::page(
         &kind,
+        &collection,
         &rows,
         &inputs,
-        input.records.then_some((space, record_rows.as_slice())),
+        input
+            .records
+            .then_some((space, actor, record_rows.as_slice())),
         result,
         cursor,
         limit,
         clock,
         &mut budget,
-    )
+    )?;
+    let write = space.permits(actor, kind.id, true).is_ok();
+    let code = kind
+        .id
+        .split_once('.')
+        .is_some_and(|(owner, _)| space.code.contains_key(owner));
+    result["creationApplicability"] = actions::applicability(
+        kind.id,
+        kind.compiled,
+        Target::Creation,
+        &BTreeMap::new(),
+        write,
+        code,
+    );
+    Ok(result)
 }
 
 pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Value> {
@@ -231,14 +248,20 @@ pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Valu
     let mut budget = Budget::default();
     let records = budget.records(space, input.item)?;
     let bytes = load_record_file(space, row, &mut budget)?;
-    let views = record_views(space, row, &bytes, &records, &kind, &mut budget)?;
+    let views = record_projection::Projection::new(space, actor).records(
+        row,
+        &bytes,
+        &records,
+        &kind,
+        &mut budget,
+    )?;
     let prefix = bytes
         .get(..row.head.prefix as usize)
         .ok_or_else(|| Error::conflict("The item file changed outside the host."))?;
     let prefix = std::str::from_utf8(prefix).map_err(internal)?;
     let body = declarations::item_body(prefix)?;
     let mut result = if matches!(actor.via, Some(Via::Run { .. })) {
-        projection::base(row, &mut budget)?
+        projection::base(&kind, row, &mut budget)?
     } else {
         let mut collection = ad_hoc(None, &[])?;
         collection.ignoring_default = true;
@@ -257,6 +280,7 @@ pub(crate) fn read(space: &mut Space, actor: &Actor, input: Read) -> Result<Valu
         )?;
         projection::row(
             &kind,
+            &collection,
             row,
             &input,
             &result.rows[0].computed,
@@ -283,21 +307,6 @@ fn load_record_file(space: &Space, row: &Row, budget: &mut Budget) -> Result<Vec
     Ok(bytes)
 }
 
-fn record_views(
-    space: &Space,
-    row: &Row,
-    bytes: &[u8],
-    records: &[Record],
-    kind: &Kind,
-    budget: &mut Budget,
-) -> Result<Vec<Value>> {
-    let views = space.record_views(&row.head, bytes, records, kind)?;
-    for record in &views {
-        budget.json("writer", &record["writer"])?;
-    }
-    Ok(views)
-}
-
 struct QueryInput {
     fields: format::Fields,
     added: format::Fields,
@@ -306,6 +315,9 @@ struct QueryInput {
     state: Option<format::Fields>,
     records: Vec<format::Fields>,
     record_positions: BTreeMap<String, usize>,
+    state_revisions: BTreeMap<String, i64>,
+    can_write: bool,
+    has_code: bool,
 }
 
 fn query_input(
@@ -325,6 +337,7 @@ fn query_input(
     };
     let mut state = state_allowed.then(format::Fields::new);
     let mut record_positions = BTreeMap::new();
+    let mut state_revisions = BTreeMap::new();
     if let Some(state) = &mut state
         && !kind.state.is_empty()
     {
@@ -358,7 +371,9 @@ fn query_input(
                 continue;
             };
             let value: Value = serde_json::from_str(raw).map_err(internal)?;
-            if let Some(position) = position {
+            if let Some(position) = position
+                && field.field_type == Some(format::FieldType::Anchor)
+            {
                 let anchor = value
                     .as_str()
                     .ok_or_else(|| internal("invalid stored anchor"))?;
@@ -367,16 +382,12 @@ fn query_input(
                     records.partition_point(|row| row.ordinal as i64 <= position),
                 );
             }
-            let value = if field.field_type == Some(FieldType::Time) {
-                format::Value::Time(
-                    value
-                        .as_str()
-                        .ok_or_else(|| internal("invalid stored time"))?
-                        .to_owned(),
-                )
-            } else {
-                declarations::as_format(&value)?
-            };
+            if crate::declarations::composer::is_draft(&space.plugins[owner].manifest, kind.id, key)
+            {
+                state_revisions.insert(key.to_owned(), position.unwrap_or(0));
+            }
+            let schema = field.field_type.as_ref().expect("typed state field");
+            let value = declarations::wire::decode(schema, &value)?;
             state.insert(key.to_owned(), value);
         }
         let empty = format::Fields::new();
@@ -386,6 +397,13 @@ fn query_input(
         };
         let context = format::EvalContext { ..clock.context() };
         for (name, field) in &kind.state {
+            if crate::declarations::composer::is_draft(
+                &space.plugins[owner].manifest,
+                kind.id,
+                name,
+            ) {
+                state_revisions.entry(name.clone()).or_default();
+            }
             if !state.contains_key(name)
                 && let Some(default) = &field.default
             {
@@ -464,6 +482,9 @@ fn query_input(
         state,
         records: stamps,
         record_positions,
+        state_revisions,
+        can_write: space.permits(actor, kind.id, true).is_ok(),
+        has_code: space.code.contains_key(owner),
     })
 }
 

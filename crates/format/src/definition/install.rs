@@ -86,6 +86,38 @@ pub(super) fn verify(
             )));
         }
     }
+    for kind in plugin.kinds.values() {
+        for entry in &kind.compiled_page {
+            let crate::PageEntry::Records(section) = entry else {
+                continue;
+            };
+            let Some((reference, field)) = &section.from else {
+                continue;
+            };
+            let source = known_kind(plugin, options, reference).ok_or_else(|| {
+                located(
+                    kind.site
+                        .error("Name an installed kind for the records section"),
+                    &format!("kinds/{}.md", kind.id),
+                )
+            })?;
+            let current = format!("{}.{}", plugin.manifest.id, kind.id);
+            let (owner, _) = reference
+                .split_once('.')
+                .unwrap_or((&plugin.manifest.id, reference));
+            let matching = matches!(source.fields.get(field).and_then(|field| field.field_type.as_ref()),
+                Some(FieldType::Link(target)) if target == &current || owner == plugin.manifest.id && target == &kind.id);
+            if !matching || source.hidden {
+                return Err(located(
+                    kind.site
+                        .error("The source field must link to this page's kind"),
+                    &format!("kinds/{}.md", kind.id),
+                ));
+            }
+            super::presentation::verify_records(section, source, kind.site)
+                .map_err(|error| located(error, &format!("kinds/{}.md", kind.id)))?;
+        }
+    }
     for collection in plugin.collections.values() {
         for field in collection.named_totals.values() {
             let expression = field
@@ -179,15 +211,51 @@ pub(super) fn verify(
     }
     for sidebar in plugin.sidebars.values() {
         for entry in &sidebar.entries {
-            if let Some((collection, None)) = &entry.collection_ref
-                && !plugin.collections.contains_key(collection)
-            {
-                return Err(located(
-                    entry
-                        .site
-                        .error(format!("The collection {collection} is missing")),
+            let Some((collection, target_owner)) = &entry.collection_ref else {
+                continue;
+            };
+            let target_owner = target_owner.as_deref().unwrap_or(&plugin.manifest.id);
+            let target = if target_owner == plugin.manifest.id {
+                Some(plugin)
+            } else {
+                options
+                    .installed
+                    .iter()
+                    .find(|plugin| plugin.manifest.id == target_owner)
+            };
+            let bind = |message| {
+                located(
+                    entry.site.error(message),
                     &format!("sidebars/{}.md", sidebar.id),
-                ));
+                )
+            };
+            let Some(target) = target else {
+                continue; // A link to a foreign collection grants no access.
+            };
+            let target = target
+                .collections
+                .get(collection)
+                .ok_or_else(|| bind(format!("The collection {collection} is missing")))?;
+            if let Some(binding) = &entry.dynamic {
+                let source = known_kind(plugin, options, &binding.kind)
+                    .filter(|kind| !kind.hidden)
+                    .ok_or_else(|| bind("Name a readable kind for the generated entries".into()))?;
+                if let Some(link) = &binding.link {
+                    let (owner, _) = binding
+                        .kind
+                        .split_once('.')
+                        .unwrap_or((&plugin.manifest.id, &binding.kind));
+                    let qualified = format!("{owner}.{}", source.id);
+                    let matches = target.sources.iter().all(|candidate| {
+                        let Source::Kind(reference) = candidate else { return false };
+                        let Some(kind) = known_kind(plugin, options, reference) else { return false };
+                        matches!(kind.fields.get(link).and_then(|field| field.field_type.as_ref()),
+                            Some(FieldType::Link(target)) if target == &qualified || owner == target_owner && target == &source.id)
+                    });
+                    if !matches {
+                        return Err(bind("The generated entry requires a target field linking to its source kind".into()));
+                    }
+                }
             }
         }
     }
@@ -205,6 +273,26 @@ pub(super) fn verify(
     }
     verify_bindings(plugin, paths, options).map_err(|error| located(error, "plugin.md"))?;
     Ok(())
+}
+
+fn known_kind<'a>(
+    plugin: &'a Plugin,
+    options: &InstallOptions<'a>,
+    target: &str,
+) -> Option<&'a Kind> {
+    let (owner, id) = target
+        .split_once('.')
+        .unwrap_or((&plugin.manifest.id, target));
+    if owner == plugin.manifest.id {
+        plugin.kinds.get(id)
+    } else {
+        options
+            .installed
+            .iter()
+            .find(|plugin| plugin.manifest.id == owner)?
+            .kinds
+            .get(id)
+    }
 }
 
 pub(super) fn operation<'a>(
