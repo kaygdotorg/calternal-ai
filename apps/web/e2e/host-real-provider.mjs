@@ -133,6 +133,10 @@ async function smoke() {
   console.log(JSON.stringify({ ...result, contacted: [...contacted].sort(), refused: [...refused].sort() }));
   assert.ok(result.passed, "No run-stamped reply and streamed chunk within 120 seconds");
   assert.ok(contacted.has("api.anthropic.com"), "Expected the Anthropic API tunnel");
+  const datadog = [...contacted, ...refused].filter(
+    (host) => host === "datadoghq.com" || host.endsWith(".datadoghq.com"),
+  );
+  assert.deepEqual(datadog, [], "Claude Code usage logging must stay disabled");
 }
 
 // Preserve short, known diagnostic words. Suppress arbitrary strings, including
