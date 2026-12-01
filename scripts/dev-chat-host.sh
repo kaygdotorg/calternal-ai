@@ -9,10 +9,14 @@ image=${CALTERNAL_DEV_FAKE_IMAGE:-"localhost/calternal-dev-chat-fake:${image_key
 export CALTERNAL_RUN_IMAGE="$image"
 
 case "${1:-}" in
-    --build)
+    --build|--build-real)
         npm ci
         npm run build:plugins
-        plugins-v2/calternal-chat-claude-code/test/build-echo-image.sh "$image"
+        if [ "$1" = --build-real ]; then
+            plugins-v2/calternal-chat-claude-code/test/build-real-image.sh --cache-claude "$image"
+        else
+            plugins-v2/calternal-chat-claude-code/test/build-echo-image.sh "$image"
+        fi
         CAL_BASE=/ CAL_OUT=dist npm run web:build
         cargo build --locked -p calternal-host
         ;;

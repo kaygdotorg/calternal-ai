@@ -1,6 +1,105 @@
 # Persistent Chat preview
 
-## HTTPS preview over the VPN
+## Subscription preview over the VPN
+
+### Enroll and approve Claude Code
+
+1. Connect to the VPN and open [the preview](https://preview.calternal.cloud:8443/host).
+2. On the dev VM, privately open
+   `~/Developer/lanes/chat-preview-sub/data/first-owner-code`. Enter the code
+   on the setup screen, create a passkey, and save your recovery codes.
+3. Wait up to a minute for the preview to restart and activate the scoped
+   sign-in. Reload the page. If prompted, sign in with your passkey.
+4. Open the browser's developer tools and select **Console**. Copy the whole
+   block below into the console and press Enter to display the requested
+   authority.
+
+   ```js
+   const { session } = await (await fetch("/v1/auth/status")).json();
+   const plugin = "calternal-chat-claude-code";
+   const call = async (name, input) => {
+     const response = await fetch(`/v1/spaces/${session.space}/call`, {
+       method: "POST",
+       headers: { "Content-Type": "application/json" },
+       body: JSON.stringify({ call: name, input }),
+     });
+     if (!response.ok) throw new Error(`${name} failed with HTTP ${response.status}`);
+     return (await response.json()).result;
+   };
+   const review = await call("s.plugins.inspect", { plugin });
+   review.requested;
+   ```
+
+5. Expand the displayed result. Check that it requests one Claude Code program,
+   a runner image ID and an empty list of server-worker destinations. If
+   you approve that scope, copy this block into the same console and press Enter.
+
+   ```js
+   await call("s.plugins.apply", { plugin, approval: review.approval });
+   location.reload();
+   ```
+
+6. After the page reloads, open a chat, choose **Claude Code** under
+   **Ask an agent**, and send a message.
+
+### Deployment and updates
+
+The service has its own data and builds under
+`~/Developer/lanes/chat-preview-sub` and listens on loopback port 24321.
+The existing Caddy listener on the VPN IP `10.69.69.237:8443` serves the site
+with the certificate in `~/.config/calternal-preview-sub-tls`. Its Caddyfile
+imports `~/.config/calternal-preview-sites/*.caddy`. The preview site file
+is:
+
+```caddyfile
+https://preview.calternal.cloud:8443 {
+    bind 10.69.69.237
+    tls /home/claude/.config/calternal-preview-sub-tls/fullchain.pem /home/claude/.config/calternal-preview-sub-tls/key.pem
+    reverse_proxy 127.0.0.1:24321
+}
+```
+
+The profile path goes to the built-in scoped runner. The stored grant binds
+the profile to the account that used the first-owner setup code, its personal
+space and the Claude Code program. Each Claude Code child sets
+`DISABLE_TELEMETRY=1`, which disables usage metrics, feature-flag evaluation
+and session-quality surveys. Error reporting has a separate setting.
+[Anthropic's data usage documentation](https://code.claude.com/docs/en/data-usage#operational-telemetry)
+
+On the dev VM, run the script with no argument to deploy the current
+`origin/dev`, or pass a commit already present in its source checkout.
+
+```sh
+~/Developer/lanes/chat-preview-sub/update-preview.sh
+~/Developer/lanes/chat-preview-sub/update-preview.sh <commit>
+```
+
+`calternal-chat-preview-sub-update.timer` runs the same script and checks
+`origin/dev` every minute after each run. The script checks out the exact
+commit, builds under `~/bin/lock-shared nix develop`, and restarts the
+subscription preview against its persistent data. It retains the previous
+release and restores it if the new service fails its readiness check.
+A repeated update to the same commit skips the build. Use the timer service
+journal for update failures.
+
+The release updates the host, web assets and available plugin bundles.
+Installed plugin declarations and data stay with the personal space. A
+new Claude Code program or provider image may require a fresh Owner approval.
+General declaration upgrades for installed plugins are separate from the
+preview release.
+
+To verify the live endpoint without enrolling a passkey, run this from
+the source checkout on the dev VM after installing the workspace dependencies.
+
+```sh
+~/bin/lock-shared nix develop -c scripts/smoke-dev-chat-preview-https.sh --subscription
+```
+
+The smoke checks the TLS chain and name, VPN-only bind, Chromium secure
+context, and exact Origin validation. The disposable browser suites
+exercise passkeys, Chat and run behavior with their own test data.
+
+## Earlier HTTPS preview over the VPN
 
 Connect to the VPN and open
 [https://chat-preview.calternal.cloud:8443/host](https://chat-preview.calternal.cloud:8443/host).
@@ -135,8 +234,8 @@ package downloads and Claude Code sign-in refresh for both image variants.
 The run has an executable 768 MiB tmpfs at `/home/agent`. The wrapper copies
 the checked sign-in file from the read-only seed mount into a private,
 writable file under `$HOME/.claude`. The host keeps a descriptor for the
-bounded tmpfs. The smoke configures `.claude/.credentials.json` through
-`CALTERNAL_RUN_SIGN_IN_HOME_FILE`. After exit, Stop or orderly host shutdown,
+bounded tmpfs. The preview uses `.claude/.credentials.json` as its run-home
+credential path. After exit, Stop or orderly host shutdown,
 the host reads only that configured file after terminating the process family. A changed,
 bounded JSON credential is atomically saved to the operator file with private
 permissions. The home and other files disappear at container removal.
