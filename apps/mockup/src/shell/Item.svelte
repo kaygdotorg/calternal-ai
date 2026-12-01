@@ -3,8 +3,7 @@
   // second line), a `strip` tile (a sidebar strip), a `card` (a board) or a `cell` (a gallery). A mixed collection draws each item through here, so every kind looks like itself wherever it appears. Notes and documents are Craft-style page thumbnails in strips,
   // cards and galleries; an agent's chat carries its provider's mark; a Cal carries the icon and colour its person chose. Fixture only: nothing is stored here.
   import AppIcon from "./AppIcon.svelte";
-  import { Av } from "@calternal/ui";
-  import { Mark } from "@calternal/ui";
+  import { Av, ListRow, Mark, StripTile } from "@calternal/ui";
   import PageThumb from "./PageThumb.svelte";
   import { arr } from "../arrange.svelte";
   import { looks } from "../apps/registry";
@@ -39,21 +38,21 @@
   {:else}<span class="ic"><AppIcon name={glyph} /></span>{/if}
 {/snippet}
 
+{#snippet trail()}
+  {#if item.kind === "transaction"}<span class="amt" class:pos>{item.amount}</span>
+  {:else if item.due}<span class="chip">{item.due}</span>{/if}
+{/snippet}
+
+{#snippet more()}
+  <button type="button" class="rm" aria-label={`${item.title}: options`} onclick={(e) => oncontext?.(item, e.currentTarget as HTMLElement)}><AppIcon name="more" inline /></button>
+{/snippet}
+
 {#if Look}
   <Look {item} {mode} {big} {two} {selected} {onopen} />
 {:else if mode === "row"}
-  <span class="irow" class:big class:two={big && two} class:sel={selected} data-kind={item.kind} data-item={item.id}>
-    <button type="button" class="ib" aria-current={selected ? "true" : undefined} onclick={open} oncontextmenu={(e) => { if (oncontext) { e.preventDefault(); oncontext(item, e.currentTarget as HTMLElement); } }}>
-      <span class="lead">{@render lead()}</span>
-      <span class="txt"><span class="t" class:b={item.unread} title={item.title}>{item.title}</span>{#if item.sub && (big ? !two : item.kind === "mail")}<span class="s1" title={item.sub}>{item.sub}</span>{/if}{#if big && two && item.sub}<span class="s">{item.sub}</span>{/if}</span>
-      <span class="tr">
-        {#if item.kind === "transaction"}<span class="amt" class:pos>{item.amount}</span>
-        {:else if item.kind === "task"}{#if item.due}<span class="chip">{item.due}</span>{/if}
-        {:else}{#if when}<span class="tm">{when}</span>{/if}{#if item.count}<span class="tm">{item.count.toLocaleString()}</span>{/if}{#if item.n}<span class="cn" class:q={item.muted}>{item.n}</span>{/if}{/if}
-      </span>
-    </button>
-    {#if oncontext && item.cal}<button type="button" class="rm" aria-label={`${item.title}: options`} onclick={(e) => oncontext?.(item, e.currentTarget as HTMLElement)}><AppIcon name="more" inline /></button>{/if}
-  </span>
+  <ListRow title={item.title} sub={item.sub} inline={!!item.sub && (big ? !two : item.kind === "mail")} two={big && two} {big} {selected} strong={item.unread} time={when} total={item.count ? item.count.toLocaleString() : undefined} count={item.n} quiet={item.muted} kind={item.kind} item={item.id} {lead}
+    trailing={item.kind === "transaction" || item.kind === "task" ? trail : undefined} aside={oncontext && item.cal ? more : undefined}
+    onclick={open} oncontextmenu={(e) => { if (oncontext) { e.preventDefault(); oncontext(item, e.currentTarget as HTMLElement); } }} />
 {:else if mode === "face"}
   <!-- only the picture of the item, for the frame a gallery tile gives it (every tile is one frame; see canvas/views/GalleryView.svelte) -->
   {#if page}<span class="fpg"><PageThumb {item} w="62%" /></span>
@@ -65,11 +64,13 @@
   {:else if item.kind === "photo" && !item.icon}<span class="fph" style:background={tint}></span>
   {:else}<span class="ic big"><AppIcon name={glyph} /></span>{/if}
 {:else if mode === "strip"}
-  <button type="button" class="tile" class:sel={selected} aria-label={item.title} aria-current={selected ? "true" : undefined} data-kind={item.kind} data-item={item.id} onclick={open}>
+  {@const round = !page && (person || !!item.provider)}
+  <StripTile label={item.title} {selected} count={item.n} {round} kind={item.kind} item={item.id} onclick={open}>
     {#if page}<span class="pgw"><PageThumb {item} w="52px" /></span><span class="cap">{item.title}</span>
-    {:else if person || item.provider}<span class="av">{#if item.provider}<Mark provider={item.provider} size="var(--pin-size, 44px)" />{:else}<Av name={item.title} size="var(--pin-size, 44px)" />{/if}{#if item.n}<span class="badge">{item.n}</span>{/if}</span>
+    {:else if item.provider}<Mark provider={item.provider} size="var(--pin-size, 44px)" />
+    {:else if person}<Av name={item.title} size="var(--pin-size, 44px)" />
     {:else}<span class="sq" style:background={tint}>{#if item.kind === "photo" && !item.icon}{:else if item.kind === "event"}<b>{day}</b>{:else}<AppIcon name={glyph} />{/if}</span><span class="cap">{item.title}</span>{/if}
-  </button>
+  </StripTile>
 {:else if mode === "card"}
   <button type="button" class="icard" data-kind={item.kind} data-item={item.id} onclick={open}>
     <span class="k"><AppIcon name={glyph} inline />{KIND[item.kind]}{#if item.unread}<span class="ud"></span>{/if}<span class="sp"></span>{#if when}<span class="kt">{when}</span>{/if}</span>
@@ -102,15 +103,9 @@
 
 <style>
   button { text-align: start; color: var(--ink); }
-  /* row: ONE line (a mark, the title, what trails). Mail adds the subject after the sender on the same line. */
-  .irow { position: relative; display: flex; align-items: center; width: 100%; border-radius: var(--r-select); transition: background-color var(--dur-fast) var(--ease-out); }
-  .ib { flex: 1; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); padding: 0 var(--s-5); border-radius: var(--r-select); font-size: var(--text-ui); line-height: 1.25; transition: scale var(--dur-fast) var(--ease-out); }
-  .irow.two .ib { min-height: var(--row-h-settings); } .ib:active { scale: var(--press-scale); }
-  @media (hover: hover) and (pointer: fine) { .irow:not(.sel):hover { background: var(--hover); } }
-  .irow.sel { background: var(--accent-soft); }
-  .lead { flex: none; display: grid; place-items: center; width: 22px; } .ic { display: grid; color: var(--ink-2); } .irow.sel .ic { color: var(--accent); }
-  .txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); } .irow.two .txt { display: grid; gap: 0; } .t, .s1, .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t { flex: 0 1 auto; font-weight: var(--ui-weight); } .t.b { font-weight: var(--strong-weight); } .s1, .s { color: var(--ink-3); font-size: var(--text-label); font-weight: var(--ui-weight); } .s1 { flex: 1 1 0; min-width: 0; }
-  .tr { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); } .tm { flex: none; white-space: nowrap; color: var(--ink-3); font-size: var(--text-label); font-variant-numeric: tabular-nums; }
+  /* what Chat's rows and tiles share with every kind is in the kit (ListRow, StripTile); what only these kinds draw is here */
+  .ic { display: grid; color: var(--ink-2); } :global(.irow.sel) .ic { color: var(--accent); }
+  .s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-label); font-weight: var(--ui-weight); }
   .cn { min-width: 20px; height: 20px; padding: 0 var(--s-3); box-sizing: border-box; border-radius: var(--r-select); display: inline-grid; place-items: center; font-size: var(--text-label); font-weight: var(--strong-weight); font-variant-numeric: tabular-nums; background: var(--badge-bg); color: #fff; } .cn.q { background: rgb(var(--ink-rgb) / 0.22); color: var(--ink); }
   .ud { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-base); }
   .chk { width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--ink-3); display: grid; place-items: center; color: #fff; flex: none; } .chk.done { background: var(--badge-bg); border-color: var(--badge-bg); }
@@ -119,10 +114,9 @@
   .dchip { min-width: var(--lead); box-sizing: border-box; padding: var(--s-2) 0; border-radius: var(--r-select); background: rgb(var(--ink-rgb) / 0.08); color: var(--ink-2); font-size: var(--text-section); font-weight: var(--strong-weight); text-align: center; letter-spacing: 0; white-space: nowrap; overflow: hidden; } .dchip.lg { min-width: 44px; padding: var(--s-5) 0; font-size: var(--text-ui); }
   .amt { font-variant-numeric: tabular-nums; font-size: var(--text-label); } .amt.pos, .big.pos, .amtc.pos { color: var(--good, oklch(0.62 0.14 150)); }
   .rm { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-inline-end: var(--s-2); border-radius: var(--r-select); color: var(--ink-3); }
-  @media (hover: hover) and (pointer: fine) { .rm { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); } .irow:hover .rm, .irow:focus-within .rm { opacity: 1; } }
+  @media (hover: hover) and (pointer: fine) { .rm { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); } :global(.irow:hover) .rm, :global(.irow:focus-within) .rm { opacity: 1; } }
   /* strip */
-  .tile { flex: none; display: grid; justify-items: center; align-content: start; gap: var(--s-2); width: 56px; border-radius: var(--r-menu); transition: scale var(--dur-fast) var(--ease-out); } .tile:active { scale: var(--press-scale); } .tile.sel .av, .tile.sel .sq { box-shadow: 0 0 0 2px var(--accent); border-radius: 50%; } .tile.sel .sq { border-radius: var(--r-menu); } .tile.sel .pgw { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-select); }
-  .av { position: relative; display: inline-grid; padding: 2px; border-radius: 50%; } .badge { position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px; padding: 0 var(--s-3); box-sizing: border-box; border-radius: var(--r-pill); background: var(--badge-bg); color: #fff; font-size: var(--text-label); display: grid; place-items: center; }
+  :global(.tile.sel) .sq { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-menu); } :global(.tile.sel) .pgw { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-select); }
   .sq { width: 44px; height: 44px; border-radius: var(--r-menu); display: grid; place-items: center; color: var(--ink-2); } .sq b { font-size: var(--text-label); } .pgw { display: block; padding-top: 2px; } .cap { max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-section); line-height: 1.2; color: var(--ink-3); text-align: center; }
   /* card */
   .icard { display: grid; gap: var(--s-3); width: 100%; padding: var(--s-4); border-radius: var(--r-menu); background: rgb(var(--ink-rgb) / 0.06); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); font-size: var(--text-ui); line-height: 1.25; transition: scale var(--dur-fast) var(--ease-out); } .icard:active { scale: var(--press-scale); }

@@ -49,6 +49,19 @@ export { Toasts, toast, undoable, undoLatest, failed, notify, track, dismiss, ty
 export { textField, type TextFieldOptions } from "./lib/textfield";
 export { scrollCue } from "./lib/scroll-cue";
 export { pressRow, pressRows, openPress, registerPreview, previewOf, LIFT_MS, MENU_MS, STILL, PRIME_MS, type PressBag } from "./lib/press";
+// The app's elements (docs/ui-elements.md): what a conversation and its list are drawn with, on data a plugin's declarations supply.
 export { default as Av } from "./elements/Av.svelte";
 export { default as Mark } from "./elements/Mark.svelte";
+export { agentMark, type MarkProps, type Provider } from "./elements/provider";
+export { default as ListRow } from "./elements/ListRow.svelte";
+export { default as StripTile } from "./elements/StripTile.svelte";
+export { default as Transcript } from "./elements/Transcript.svelte";
+export { default as JumpButton } from "./elements/JumpButton.svelte";
+export { default as DateChip } from "./elements/DateChip.svelte";
+export { default as Entry } from "./elements/Entry.svelte";
+export { default as MessageText } from "./elements/MessageText.svelte";
+export { default as CodeBlock } from "./elements/CodeBlock.svelte";
+export { default as ToolCalls } from "./elements/ToolCalls.svelte";
+export { default as Composer } from "./elements/Composer.svelte";
+export type { AgentOption, EntryAuthor, QuoteData, ReplyPart, ToolCallData, ToolState } from "./elements/types";
 export { inline, parse, parseMore, type Inline, type MdBlock, type MdOptions, type Parsed } from "./lib/markdown";
